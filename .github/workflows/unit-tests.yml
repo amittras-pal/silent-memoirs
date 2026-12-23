@@ -1,0 +1,244 @@
+name: Unit Tests
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Run unit tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: app/package-lock.json
+
+      - name: Detect test and coverage setup
+        id: detect
+        working-directory: app
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+            const hasTest = Boolean(pkg.scripts?.test?.trim());
+            const hasCoverage = Boolean(
+              deps["@vitest/coverage-v8"] || deps["@vitest/coverage-istanbul"]
+            );
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `has_test=${hasTest}\nhas_coverage=${hasCoverage}\n`,
+            );
+          '
+
+      - name: Skip unit tests (not configured yet)
+        if: steps.detect.outputs.has_test != 'true'
+        run: |
+          echo "::notice::No \"test\" script found in app/package.json yet. Skipping unit tests until FEAT-0018 WP-10 adds them."
+          {
+            echo "### Unit Tests"
+            echo ""
+            echo "Skipped — no \`test\` script is configured in \`app/package.json\` yet (expected until FEAT-0018 WP-10)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        if: steps.detect.outputs.has_test == 'true'
+        working-directory: app
+        run: npm ci --legacy-peer-deps
+
+      - name: Fetch vendored SQLite3 Multiple Ciphers WASM
+        if: steps.detect.outputs.has_test == 'true'
+        working-directory: app
+        run: npm run vendor:sqlite3mc
+
+      - name: Run unit tests with coverage
+        id: test_with_coverage
+        if: steps.detect.outputs.has_test == 'true' && steps.detect.outputs.has_coverage == 'true'
+        working-directory: app
+        run: npm test -- --coverage --coverage.reporter=text --coverage.reporter=json-summary --coverage.reportsDirectory=coverage
+
+      - name: Run unit tests (no coverage provider installed)
+        id: test_no_coverage
+        if: steps.detect.outputs.has_test == 'true' && steps.detect.outputs.has_coverage != 'true'
+        working-directory: app
+        run: |
+          echo "::warning::No Vitest coverage provider (@vitest/coverage-v8 or @vitest/coverage-istanbul) found in app/package.json. Running unit tests without coverage."
+          npm test
+
+      - name: Summarize test results and coverage
+        if: ${{ !cancelled() && (steps.test_with_coverage.outcome == 'success' || steps.test_with_coverage.outcome == 'failure' || steps.test_no_coverage.outcome == 'success' || steps.test_no_coverage.outcome == 'failure') }}
+        uses: actions/github-script@v7
+        env:
+          HAS_COVERAGE: ${{ steps.detect.outputs.has_coverage }}
+          TEST_WITH_COVERAGE_OUTCOME: ${{ steps.test_with_coverage.outcome }}
+          TEST_NO_COVERAGE_OUTCOME: ${{ steps.test_no_coverage.outcome }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+
+            const marker = '<!-- unit-test-coverage-summary -->';
+            const hasCoverage = process.env.HAS_COVERAGE === 'true';
+            const outcome = hasCoverage
+              ? process.env.TEST_WITH_COVERAGE_OUTCOME
+              : process.env.TEST_NO_COVERAGE_OUTCOME;
+            const statusText =
+              outcome === 'success'
+                ? 'Passed'
+                : outcome === 'failure'
+                  ? 'Failed'
+                  : 'Skipped / Incomplete';
+            const headSha = context.payload.pull_request?.head?.sha || context.sha;
+            const shortSha = headSha ? headSha.slice(0, 7) : '';
+
+            const formatPct = (m) =>
+              typeof m?.pct === 'number' ? `${m.pct.toFixed(2)}%` : 'N/A';
+            const formatMetric = (m) =>
+              m ? `${formatPct(m)} (${m.covered}/${m.total})` : 'N/A';
+
+            const appDir = path.join(process.cwd(), 'app');
+            const summaryPath = path.join(appDir, 'coverage', 'coverage-summary.json');
+
+            const headerLines = [
+              marker,
+              `### Unit Tests — ${statusText}${shortSha ? ` (\`${shortSha}\`)` : ''}`,
+              '',
+            ];
+
+            const summaryLines = [];
+            const fileDetailsLines = [];
+
+            if (!hasCoverage) {
+              summaryLines.push(
+                'Coverage summary unavailable: install `@vitest/coverage-v8` (or `@vitest/coverage-istanbul`) as a devDependency in `app/` to enable coverage reporting.',
+              );
+            } else if (!fs.existsSync(summaryPath)) {
+              summaryLines.push(
+                'Coverage summary file (`app/coverage/coverage-summary.json`) was not generated. Check the workflow logs for details.',
+              );
+            } else {
+              let data;
+              try {
+                data = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+              } catch (err) {
+                summaryLines.push(
+                  `Failed to parse \`app/coverage/coverage-summary.json\`: ${err.message}`,
+                );
+              }
+
+              if (data?.total) {
+                const { statements, branches, functions, lines } = data.total;
+                summaryLines.push(
+                  '| Metric | Coverage |',
+                  '| :--- | ---: |',
+                  `| Statements | ${formatMetric(statements)} |`,
+                  `| Branches | ${formatMetric(branches)} |`,
+                  `| Functions | ${formatMetric(functions)} |`,
+                  `| Lines | ${formatMetric(lines)} |`,
+                );
+
+                const fileEntries = Object.entries(data)
+                  .filter(([key]) => key !== 'total')
+                  .map(([filePath, metrics]) => ({
+                    relPath: path.relative(appDir, filePath).split(path.sep).join('/'),
+                    metrics,
+                  }))
+                  .sort((a, b) => a.relPath.localeCompare(b.relPath));
+
+                if (fileEntries.length > 0) {
+                  fileDetailsLines.push(
+                    '',
+                    `<details><summary>Per-file coverage (${fileEntries.length} file${fileEntries.length === 1 ? '' : 's'})</summary>`,
+                    '',
+                    '| File | Statements | Branches | Functions | Lines |',
+                    '| :--- | ---: | ---: | ---: | ---: |',
+                    ...fileEntries.map(
+                      ({ relPath, metrics }) =>
+                        `| \`${relPath}\` | ${formatPct(metrics.statements)} | ${formatPct(metrics.branches)} | ${formatPct(metrics.functions)} | ${formatPct(metrics.lines)} |`,
+                    ),
+                    '',
+                    '</details>',
+                  );
+                }
+              } else if (data) {
+                summaryLines.push(
+                  'Coverage summary file (`app/coverage/coverage-summary.json`) did not contain a `total` section.',
+                );
+              }
+            }
+
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const footerLines = ['', `[View workflow run](${runUrl})`];
+
+            let body = [...headerLines, ...summaryLines, ...fileDetailsLines, ...footerLines].join('\n');
+            if (body.length > 60000) {
+              body = [
+                ...headerLines,
+                ...summaryLines,
+                '',
+                '_Per-file coverage table omitted because it exceeded the PR comment size limit. See the workflow run logs for full details._',
+                ...footerLines,
+              ].join('\n');
+            }
+
+            await core.summary.addRaw(body, true).write();
+
+            const pr = context.payload.pull_request;
+            const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
+            const canComment =
+              context.eventName === 'pull_request' &&
+              pr?.number &&
+              pr?.head?.repo?.full_name === repoFullName;
+
+            if (!canComment) {
+              core.info('Skipping PR comment (not a same-repo pull request).');
+              return;
+            }
+
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              const existing = comments.find(
+                (c) => c.user?.type === 'Bot' && c.body?.includes(marker),
+              );
+
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  body,
+                });
+              }
+            } catch (err) {
+              core.warning(`Could not post PR coverage comment: ${err.message}`);
+            }
