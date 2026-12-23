@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useAppContext } from '../../contexts/AppContext';
 import { DbClientError } from './local/dbClient';
 import { useEmotionBookStore } from './store/useEmotionBookStore';
+import {
+  EMPTY_LIVE_SYNC_STATE,
+  getLiveSyncState,
+  subscribeLiveSyncState,
+} from './sync/liveState';
 import type { ThoughtRecord } from './types';
 
 interface State {
@@ -62,8 +67,19 @@ function reducer(state: State, action: Action): State {
 }
 
 export function useEmotionBook() {
-  const { handleAuthFailure } = useAppContext();
+  const { handleAuthFailure, devicePartitionId } = useAppContext();
   const { repository } = useEmotionBookStore();
+
+  const subscribeLive = useCallback(
+    (cb: () => void) => subscribeLiveSyncState(devicePartitionId, cb),
+    [devicePartitionId]
+  );
+  const getLiveSnapshot = useCallback(
+    () => (devicePartitionId ? getLiveSyncState(devicePartitionId) : EMPTY_LIVE_SYNC_STATE),
+    [devicePartitionId]
+  );
+  const liveState = useSyncExternalStore(subscribeLive, getLiveSnapshot, getLiveSnapshot);
+  const lastSeenPulledAtRef = useRef(liveState.lastPulledAt);
 
   const [state, dispatch] = useReducer(reducer, {
     records: [],
@@ -130,6 +146,39 @@ export function useEmotionBook() {
     init();
     return () => { cancelled = true; };
   }, [repository, handleError]);
+
+  // Silently refresh visible year when a sync pulls remote changes in local mode.
+  useEffect(() => {
+    if (repository?.mode !== 'local') {
+      lastSeenPulledAtRef.current = liveState.lastPulledAt;
+      return;
+    }
+    if (liveState.lastPulledAt <= lastSeenPulledAtRef.current) {
+      return;
+    }
+    lastSeenPulledAtRef.current = liveState.lastPulledAt;
+
+    let cancelled = false;
+    const refreshAfterPull = async () => {
+      try {
+        const years = await repository.listYears();
+        if (cancelled) return;
+        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
+        const records = await repository.loadYear(state.activeYear);
+        if (cancelled) return;
+        dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
+      } catch (err) {
+        if (!cancelled) {
+          handleError(err);
+        }
+      }
+    };
+
+    void refreshAfterPull();
+    return () => {
+      cancelled = true;
+    };
+  }, [repository, liveState.lastPulledAt, state.activeYear, handleError]);
 
   const createRecord = useCallback(
     async (data: Omit<ThoughtRecord, 'id'>) => {

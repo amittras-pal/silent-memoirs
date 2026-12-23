@@ -112,6 +112,7 @@ export type DbRequest =
   | { kind: 'clearDirty'; month: string; snapshotSeq: number }
   | { kind: 'forgetDriveFile'; name: string }
   | { kind: 'markLegacyTrashed'; name: string }
+  | { kind: 'getRecordMonths'; ids: string[] }
   | { kind: 'getSyncSummary' }
   | { kind: 'setKv'; key: KvKey; value: string }
   | { kind: 'close' }
@@ -134,6 +135,7 @@ export interface DbResultMap {
   clearDirty: void;
   forgetDriveFile: void;
   markLegacyTrashed: void;
+  getRecordMonths: string[];
   getSyncSummary: SyncSummaryResult;
   setKv: void;
   close: void;

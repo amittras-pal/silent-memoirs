@@ -557,6 +557,10 @@ async function dispatchRequest(req: DbRequest): Promise<{ result: unknown; trans
       currentDb.transaction('IMMEDIATE', () => dbOps.markLegacyTrashed(currentDb, req.name));
       return { result: undefined };
     }
+    case 'getRecordMonths': {
+      const currentDb = requireOpenDb();
+      return { result: currentDb.transaction(() => dbOps.getRecordMonths(currentDb, req.ids)) };
+    }
     case 'getSyncSummary': {
       const currentDb = requireOpenDb();
       return { result: currentDb.transaction(() => dbOps.getSyncSummary(currentDb)) };

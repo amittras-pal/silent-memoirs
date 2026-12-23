@@ -735,7 +735,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit & browser tests deferred to WP10) |
 | WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP7 | Device setup and first download | WP6 | 1.5–2 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
-| WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Not started |
+| WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
 | WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Not started |
 | WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Not started |
 | WP11 | Docs and release | all | 0.5 d | Not started |
@@ -1214,11 +1214,18 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 5. **Sync on open:** after unlock, if the store is set up, `prefs.syncOnOpen` is on and `now - lastSyncAt ≥ 24 h`, call `syncEmotionBookNow({ reason: 'app-open' })` once in the background.
 
 **Done when**
-- [ ] **Typical sync** (one dirty month, Drive unchanged): exactly 1 list and 1 upload.
-- [ ] **Remote change**: a month edited directly on Drive (by a device not set up) is downloaded and merged with the newer-wins rule, then uploaded only if the local copy was newer.
-- [ ] **Moves:** a record moved between months is never missing from Drive after an interrupted sync (simulated by failing the second upload).
-- [ ] **Migration:** legacy files are trashed only after verification. Running the sync again changes nothing.
-- [ ] **Writes during a sync** stay dirty afterwards.
+- [ ] **Typical sync** (one dirty month, Drive unchanged): exactly 1 list and 1 upload. *(Implemented; Playwright/manual checks pending.)*
+- [ ] **Remote change**: a month edited directly on Drive (by a device not set up) is downloaded and merged with the newer-wins rule, then uploaded only if the local copy was newer. *(Implemented; Playwright/manual checks pending.)*
+- [ ] **Moves:** a record moved between months is never missing from Drive after an interrupted sync (simulated by failing the second upload). *(Implemented via priority-ordered push; Playwright/manual checks pending.)*
+- [ ] **Migration:** legacy files are trashed only after verification. Running the sync again changes nothing. *(Implemented via `verifyLegacyMigrated` and `getRecordMonths`; Playwright/manual checks pending.)*
+- [ ] **Writes during a sync** stay dirty afterwards. *(Implemented via `exportMonth` snapshotSeq and `clearDirty` guard; Playwright/manual checks pending.)*
+
+**Notes (2026-12-23)**
+- Added `getRecordMonths` to `dbProtocol.ts`, `dbOps.ts` (chunked `IN (...)` batches of 500 IDs), and `db.worker.ts` so `verifyLegacyMigrated` resolves moved records' fixed `month_key`s accurately (D-22).
+- `syncEngine.ts` implements §5.9 steps 0–6 with a single-flight in-tab promise guard, pull continuation on per-file errors, push abort on upload errors, `listingByName` updates after uploads/trashes before legacy verification, and an in-sync cache of parsed month ID sets during migration verification. Sync error strings are sanitized before storing in `kv.last_sync_error` or `statusBeacon.lastError`.
+- `syncEntry.ts` keeps all heavy imports dynamic (`dbClient`, `openLocalStore`, `bootstrap`, `syncEngine`, `enrollment`, `driveGateway`, `devicePartition`), completes any pending `bootstrap_state` before running `syncEmotionBook`, and also exposes `enrollLocalStoreNow`, `cancelEnrollmentNow`, and `removeLocalStoreNow` for light consumers (`ProtectedLayout`, `EmotionBookDeviceCard`).
+- `useEmotionBook` subscribes to `liveState.lastPulledAt` in local mode to refresh visible records silently after a sync pulls remote changes.
+- WP9 wires the sync-on-open trigger in `ProtectedLayout` (after unlock, `prefs.syncOnOpen`, `≥ 24 h`).
 
 #### WP9 — UI: status record, reminders, header, Settings card, logout, removal, notices
 **Goal:** the user always knows what's backed up, and every action in §6 is available.  

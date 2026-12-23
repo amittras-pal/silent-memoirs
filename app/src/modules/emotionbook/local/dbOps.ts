@@ -482,6 +482,27 @@ export function markLegacyTrashed(db: Sqlite3Db, name: string): void {
   );
 }
 
+const RECORD_MONTHS_CHUNK_SIZE = 500;
+
+export function getRecordMonths(db: Sqlite3Db, ids: readonly string[]): string[] {
+  if (ids.length === 0) return [];
+  const months = new Set<string>();
+  for (let i = 0; i < ids.length; i += RECORD_MONTHS_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + RECORD_MONTHS_CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const found = db.selectValues<string>(
+      `SELECT DISTINCT month_key FROM record WHERE id IN (${placeholders})`,
+      chunk
+    );
+    for (const month of found) {
+      if (typeof month === 'string' && month) {
+        months.add(month);
+      }
+    }
+  }
+  return Array.from(months).sort((a, b) => a.localeCompare(b));
+}
+
 export function getSyncSummary(db: Sqlite3Db): SyncSummaryResult {
   const unsyncedCount = Number(
     db.selectValue(
