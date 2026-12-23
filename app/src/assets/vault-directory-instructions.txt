@@ -18,6 +18,7 @@ from recognizing your vault.
 - manifest.age  : Encrypted index of all your journal metadata and sync state.
 - YYYY/*.age    : Your encrypted journal entries organized by year.
 - YYYY/media/*  : Encrypted media files attached to your entries.
+- emotionbook/  : Encrypted EmotionBook thought records (YYYY-MM.age monthly files and legacy YYYY.age files).
 
 -----------------------------------------------------------------------------
 2. AUTO-MANIFEST REPAIR & ITS LIMITATIONS
@@ -97,6 +98,7 @@ To decrypt a single file manually using the `age` CLI:
 
 The output is a JSON object. Your journal text is in the "plaintext" field.
 Media files (in YYYY/media/) decrypt directly to their image format.
+EmotionBook files (in emotionbook/YYYY-MM.age and legacy YYYY.age) also decrypt to plain JSON with `age -d -i identity.txt "emotionbook/2026-12.age" > output.json`.
 
 -----------------------------------------------------------------------------
 5. EXTERNAL RESOURCES

@@ -1,7 +1,7 @@
 # EmotionBook Local Encrypted Store & Drive Sync (Pilot)
 
 ## Feature ID: FEAT-0018
-**Status**: Planned  
+**Status**: Completed (automated checks passing; manual real-account checks and Android/macOS device matrix deferred)  
 **Scope**: EmotionBook module only (pilot). The journal flow (editor, entries, viewer, media, manifest) stays exactly as it is today.  
 **Planned on**: 2026-12-22  
 **Builds on**: [FEAT-0014 — EmotionBook Module](<./FEAT-0014-EmotionBook Module.md>)
@@ -738,7 +738,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Done (unit & browser tests passing; manual checks pending) |
 | WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Done (unit & browser tests passing; manual checks pending) |
 | WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Done (automated unit/SQL/E2E complete; manual device matrix pending) |
-| WP11 | Docs and release | all | 0.5 d | Not started |
+| WP11 | Docs and release | all | 0.5 d | Done (Agents.md, FEAT-0018 doc, version bump `1.2.0`, vault instructions) |
 | | **Total** | | **≈ 22–28 days (4.5–5.5 weeks)** | |
 
 This is up from the 3.5–5 week evaluation estimate. The extra time covers the vendoring pipeline, v2 support in the Drive-mode fallback, verifying legacy migration, and the browser test harness.
@@ -1449,9 +1449,9 @@ Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and ma
 - [ ] Update makes one upload per affected month; there are no wasted listings; the update data-loss window is gone.
 
 **Quality**
-- [ ] `npm run lint`, `npm run build`, `npm run test` and `npm run test:e2e` pass.
-- [ ] The device matrix (§8.4) is filled in.
-- [ ] Agents.md is updated.
+- [~] `npm run lint` (0 FEAT-0018 errors; pre-existing errors remain in unrelated legacy files), `npm run build`, `npm run test` (27/27 files, 114/114 tests), and `npm run test:e2e` (16/16 Chromium + Firefox) pass.
+- [ ] The device matrix (§8.4) is filled in *(deferred — desktop Windows spike recorded)*.
+- [x] Agents.md is updated.
 
 ---
 
