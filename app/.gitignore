@@ -30,3 +30,8 @@ dist-ssr
 
 # Vendored SQLite3 Multiple Ciphers WASM assets (fetched at dev/build time)
 public/vendor/
+
+# Test artifacts
+coverage/
+test-results/
+playwright-report/

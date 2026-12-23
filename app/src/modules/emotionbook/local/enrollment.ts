@@ -25,14 +25,37 @@ export interface EnrollLocalStoreResult {
   bootstrap: BootstrapResult;
 }
 
+const PERSIST_REQUEST_TIMEOUT_MS = 2000;
+
 async function requestPersistentStorage(): Promise<boolean> {
-  if (typeof navigator === 'undefined' || typeof navigator.storage?.persist !== 'function') {
+  if (typeof navigator === 'undefined') {
     return false;
   }
   try {
-    return await navigator.storage.persist();
+    if (typeof navigator.storage?.persisted === 'function' && (await navigator.storage.persisted())) {
+      return true;
+    }
+  } catch {
+    // Proceed to persist() attempt.
+  }
+  if (typeof navigator.storage?.persist !== 'function') {
+    return false;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    // Firefox shows a non-modal permission prompt whose promise stays pending if unanswered.
+    const persistPromise = navigator.storage.persist().catch(() => false);
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), PERSIST_REQUEST_TIMEOUT_MS);
+    });
+    return await Promise.race([persistPromise, timeoutPromise]);
   } catch {
     return false;
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
   }
 }
 

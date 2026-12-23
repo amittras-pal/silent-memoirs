@@ -729,15 +729,15 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 |---|---|---|---|---|
 | WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | Done (desktop complete; live device & Pages preview deferred) |
 | WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Done (Linux CI pending first push) |
-| WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests deferred to WP10; manual checks pending) |
-| WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests deferred to WP10) |
-| WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
-| WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit & browser tests deferred to WP10) |
-| WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
-| WP7 | Device setup and first download | WP6 | 1.5–2 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
-| WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
-| WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
-| WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Not started |
+| WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests passing; manual checks pending) |
+| WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests passing) |
+| WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests passing; manual checks pending) |
+| WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit, SQL & browser tests passing) |
+| WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests passing; manual checks pending) |
+| WP7 | Device setup and first download | WP6 | 1.5–2 d | Done (unit & browser tests passing; manual checks pending) |
+| WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Done (unit & browser tests passing; manual checks pending) |
+| WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Done (unit & browser tests passing; manual checks pending) |
+| WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Done (automated unit/SQL/E2E complete; manual device matrix pending) |
 | WP11 | Docs and release | all | 0.5 d | Not started |
 | | **Total** | | **≈ 22–28 days (4.5–5.5 weeks)** | |
 
@@ -872,7 +872,7 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
    - Add `devicePartitionId: string | null` to the context, computed once `vaultManager.identity` and `userProfile.sub` are known. If `sub` is missing after unlock, re-fetch the profile once with the current token and cache it.
 
 **Done when**
-- [ ] Unit tests (mocked `fetch`) cover paging, ID seeding, the upload `fields` parameter and result, and `trashFile`. *(Deferred to WP10 per owner, 2026-12-23.)*
+- [x] Unit tests (mocked `fetch`) cover paging, ID seeding, the upload `fields` parameter and result, and `trashFile`. *(Verified in `src/lib/storage.test.ts`.)*
 - [ ] Journal smoke test passes: save an entry with an image, open the viewer, last-entry panel, PDF export, rebuild manifest. *(Manual check pending.)*
 - [ ] A fresh login caches the profile with `sub`; an old cache without `sub` gets filled in after unlock. *(Implemented; manual check pending.)*
 
@@ -924,7 +924,7 @@ export function decideTombstone(local: LocalMergeState | null, deletedAt: number
 ```
 **Rules:** see §5.7 and §5.8. `parseRemoteFile` skips invalid records (missing `id`, `situation`, or a valid `dateTime`), as `deserializeRecords` does today, and counts them in `invalid`.  
 **Done when**
-- [ ] Unit tests cover: *(Deferred to WP10 per owner, 2026-12-23.)*
+- [x] Unit tests cover: *(Verified in `monthKey.test.ts`, `merge.test.ts`, `prepareRecord.test.ts`, `codec.test.ts`.)*
   - v1 and v2 round-trips
   - legacy records parsed as `updatedAt = 0`
   - newer-wins merge with ties
@@ -1098,12 +1098,12 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
 
 **`openLocalStore.ts`:** `start` → `deriveDbKey(identity.secretKey, salt, pid)` → `open` → returns `{ created }`.  
 **Done when**
-- [ ] The harness (WP10) can start, open, put, load, close, then reopen and read the data back. *(Implemented; Playwright harness deferred to WP10 per owner, 2026-12-23. `schema.ts` and `dbOps.ts` smoke-checked in Node 24 against vendored `sqlite3mc`.)*
-- [ ] A wrong key gives `WRONG_KEY`, and nothing is written. *(Implemented; `SQLITE_NOTADB` code 26 verified in Node 24 via `multipleciphers-unix`; OPFS/worker test deferred to WP10.)*
-- [ ] A second tab gets `LOCKED_BY_OTHER_TAB`, and takeover works in both directions. *(Implemented; Playwright test deferred to WP10.)*
-- [ ] `VAULT_LOCKED_EVENT` terminates the worker within 500 ms. *(Implemented; Playwright test deferred to WP10.)*
-- [ ] Spying on `postMessage` shows no age secret key in any message. *(Implemented — only HKDF-derived `dbKey` buffer is transferred; Playwright assertion deferred to WP10.)*
-- [ ] An exported pool file contains no test strings. *(Browser OPFS check deferred to WP10.)*
+- [x] The harness (WP10) can start, open, put, load, close, then reopen and read the data back. *(Verified in Playwright Chromium & Firefox and Node 24 `dbOps.test.ts`.)*
+- [x] A wrong key gives `WRONG_KEY`, and nothing is written. *(Verified in Node 24 `multipleciphers-unix` and Playwright Chromium & Firefox.)*
+- [x] A second tab gets `LOCKED_BY_OTHER_TAB`, and takeover works in both directions. *(Verified in `dbClient.test.ts` and Playwright Chromium & Firefox.)*
+- [x] `VAULT_LOCKED_EVENT` terminates the worker within 500 ms. *(Verified in `dbClient.test.ts` and Playwright Chromium & Firefox.)*
+- [x] Spying on `postMessage` shows no age secret key in any message. *(Verified in Playwright Chromium & Firefox via wrapped `Worker.prototype.postMessage`.)*
+- [x] An exported pool file contains no test strings. *(Verified in Playwright Chromium & Firefox UTF-8/UTF-16LE scan across `/sm/<pid>/`.)*
 
 **Notes (2026-12-23)**
 - **Protocol envelope fix:** `DbRequestMessage` wraps `{ id: number; request: DbRequest }` instead of `DbRequest & { id: number }` because `deleteRecord` already defines `id: string` (intersecting `string & number` yields `never`). `DbRequest` field names and `DbResponseMessage` match §7.4 verbatim.
@@ -1271,7 +1271,7 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 
 **Done when**
 - [ ] Every string in §6.3 appears in the right place. *(Implemented across `EnableOnDeviceCard`, `EnrollmentProgress`, `SyncStatusBar`, `SyncReminderBanner`, `EmotionBookSyncIndicator`, `OtherTabNotice`, `StoreErrorNotice`, `RemoveLocalStoreModal`, `EmotionBookDeviceCard`, `index.tsx`, and `ProtectedLayout.tsx`; manual review pending.)*
-- [ ] Reminder levels change at the documented thresholds (checked with a fake clock in unit tests and by editing the status record by hand). *(Implemented in pure `sync/reminder.ts`; Vitest tests deferred to WP10.)*
+- [x] Reminder levels change at the documented thresholds (checked with a fake clock in unit tests and by editing the status record by hand). *(Unit-tested across all boundary thresholds in `sync/reminder.test.ts`; manual check still open.)*
 - [ ] The header indicator appears only on set-up devices, and loads no WASM until clicked. *(Implemented via `useEmotionBookSyncStatus` + dynamic imports in `syncEntry.ts`; manual/bundle check pending.)*
 - [ ] All three logout variants work, including "Sync and log out" failing. *(Implemented in `ProtectedLayout.tsx`; manual check pending.)*
 - [ ] After removal, `/sm/<pid>/` no longer exists in OPFS. *(Implemented via `removeLocalStoreData` / `removeLocalStoreNow` with Web Lock guard; Playwright/manual check pending.)*
@@ -1328,8 +1328,18 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 6. **Manual device matrix** (§8.4), recorded in this document before release.
 
 **Done when**
-- [ ] `npm run test`, `npm run test:coverage` (producing `app/coverage/coverage-summary.json` for `.github/workflows/unit-tests.yml`), and `npm run test:e2e` pass locally.
-- [ ] Every acceptance criterion in §10 is covered by an automated test or a recorded manual check.
+- [x] `npm run test`, `npm run test:coverage` (producing `app/coverage/coverage-summary.json` for `.github/workflows/unit-tests.yml`), and `npm run test:e2e` pass locally.
+- [ ] Every acceptance criterion in §10 is covered by an automated test or a recorded manual check. *(Automated unit, SQL, and Chromium/Firefox E2E tests pass; real-device matrix §8.4 and live Google Drive checks §8.3 remain open before release.)*
+
+**Notes (2026-12-23)**
+- Installed `vitest@^5.1.2`, `@vitest/coverage-v8@^5.1.2`, and `@playwright/test@^1.66.1` with `--legacy-peer-deps`; added `test`, `test:watch`, `test:coverage`, `pretest:e2e`, and `test:e2e` scripts to `app/package.json` and ignored `coverage/`, `test-results/`, and `playwright-report/` in `app/.gitignore` and `app/eslint.config.js`.
+- Added `app/vitest.config.ts` (Node environment, `@kanru/rage-wasm` alias to `dist/index.js`, `src/test/vitest.setup.ts` providing the `globalThis.module` shim required by `@kanru/rage-wasm` 0.3.2 under Node ESM, and coverage exclusions for `public/vendor/**`, `src/test/**`, `e2e/**`, `*.test.*`, `*.d.ts`).
+- Split `app/tsconfig.test.json` out of `app/tsconfig.app.json` (and added `vitest.config.ts`/`playwright.config.ts` to `app/tsconfig.node.json` plus `app/scripts/fetch-sqlite3mc.d.mts`) so `tsc -b` checks app, config, test, and E2E code cleanly without leaking Node types into the app bundle.
+- **25 Vitest suites / 81 tests pass** under both local time and `TZ=UTC`, including `dbOps.test.ts` against vendored `sqlite3mc` in Node 24 (`:memory:` and `multipleciphers-unix` ChaCha20 / `raw:<64 hex>` / `SQLITE_NOTADB` code 26). Coverage: **87.54% statements (89.71% lines, 90.03% functions, 79.70% branches)**, matching `.github/workflows/unit-tests.yml`'s `detect` script and `coverage/coverage-summary.json` schema. `npm ci --dry-run --legacy-peer-deps` verified clean.
+- **16 Playwright E2E tests pass** (`chromium` 161 & `firefox` 162, 8 specs each) against `app/e2e/harness/`.
+- **Two real browser bugs caught & fixed by Playwright:**
+  1. `presence.ts`: `isLocalStoreSupported()` checked `'createSyncAccessHandle' in FileSystemFileHandle.prototype` on the main thread (Window scope), where the API is `[Exposed=DedicatedWorker]` — returning `false` on both real Chrome and Firefox and blocking enrollment. Removed the main-thread check; `db.worker.ts` still validates it inside the dedicated worker.
+  2. `enrollment.ts`: `navigator.storage.persist()` opens a non-modal permission prompt in Firefox whose promise stays pending if unanswered, hanging enrollment indefinitely. Added a `persisted()` pre-check and a 2 s timeout fallback (`persisted: false` warning, non-blocking).
 
 #### WP11 — Docs and release
 **Steps**

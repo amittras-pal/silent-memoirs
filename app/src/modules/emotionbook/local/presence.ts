@@ -21,11 +21,12 @@ export function isNotFoundError(err: unknown): boolean {
 }
 
 export function isLocalStoreSupported(): boolean {
+  // Note: FileSystemFileHandle.prototype.createSyncAccessHandle is [Exposed=DedicatedWorker],
+  // so it is absent on Window scope and verified inside db.worker.ts during start().
   return (
     typeof navigator !== 'undefined' &&
     typeof navigator.storage?.getDirectory === 'function' &&
     typeof FileSystemFileHandle !== 'undefined' &&
-    'createSyncAccessHandle' in FileSystemFileHandle.prototype &&
     typeof navigator.locks?.request === 'function' &&
     typeof Worker !== 'undefined'
   );
