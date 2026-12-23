@@ -732,7 +732,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests deferred to WP10) |
 | WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
-| WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Not started |
+| WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit & browser tests deferred to WP10) |
 | WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Not started |
 | WP7 | Device setup and first download | WP6 | 1.5–2 d | Not started |
 | WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Not started |
@@ -1098,12 +1098,20 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
 
 **`openLocalStore.ts`:** `start` → `deriveDbKey(identity.secretKey, salt, pid)` → `open` → returns `{ created }`.  
 **Done when**
-- [ ] The harness (WP10) can start, open, put, load, close, then reopen and read the data back.
-- [ ] A wrong key gives `WRONG_KEY`, and nothing is written.
-- [ ] A second tab gets `LOCKED_BY_OTHER_TAB`, and takeover works in both directions.
-- [ ] `VAULT_LOCKED_EVENT` terminates the worker within 500 ms.
-- [ ] Spying on `postMessage` shows no age secret key in any message.
-- [ ] An exported pool file contains no test strings.
+- [ ] The harness (WP10) can start, open, put, load, close, then reopen and read the data back. *(Implemented; Playwright harness deferred to WP10 per owner, 2026-12-23. `schema.ts` and `dbOps.ts` smoke-checked in Node 24 against vendored `sqlite3mc`.)*
+- [ ] A wrong key gives `WRONG_KEY`, and nothing is written. *(Implemented; `SQLITE_NOTADB` code 26 verified in Node 24 via `multipleciphers-unix`; OPFS/worker test deferred to WP10.)*
+- [ ] A second tab gets `LOCKED_BY_OTHER_TAB`, and takeover works in both directions. *(Implemented; Playwright test deferred to WP10.)*
+- [ ] `VAULT_LOCKED_EVENT` terminates the worker within 500 ms. *(Implemented; Playwright test deferred to WP10.)*
+- [ ] Spying on `postMessage` shows no age secret key in any message. *(Implemented — only HKDF-derived `dbKey` buffer is transferred; Playwright assertion deferred to WP10.)*
+- [ ] An exported pool file contains no test strings. *(Browser OPFS check deferred to WP10.)*
+
+**Notes (2026-12-23)**
+- **Protocol envelope fix:** `DbRequestMessage` wraps `{ id: number; request: DbRequest }` instead of `DbRequest & { id: number }` because `deleteRecord` already defines `id: string` (intersecting `string & number` yields `never`). `DbRequest` field names and `DbResponseMessage` match §7.4 verbatim.
+- **`month_dirty.since` transition fix:** `markMonthDirty` preserves `local` timestamps when merging a `'migration'` mark into an already `'local'` month, and resets `since` to the local write's timestamp when upgrading a `'migration'` month to `'local'`, preventing stale migration timestamps from immediately triggering `warning`/`critical` reminders.
+- **`dbOps` semantics:** Mutating `dbOps` helpers run without starting their own transactions so `db.worker.ts` wraps writes in `BEGIN IMMEDIATE` and reads (including `exportMonth`) in plain transactions, keeping WP10 direct calls simple. `mergeRemote` decides legacy rows against `row.updatedAt` (`0`, insert-only) while storing `updated_at = row.occurredAt` and marking inserted legacy months dirty with `reason = 'migration'`, `dirty_seq = 0`. `deleteRecord` clears row content (`payload = '{}'`) and is idempotent on missing or already-deleted IDs. `importRows` skips existing live and tombstoned IDs and allocates one `change_seq` per non-empty batch. Optional `now?: number` was added to mutating requests for deterministic WP10 tests.
+- **Worker/client shutdown & OPFS safety:** `db.worker.ts` serializes all messages through a promise queue, retries `installOpfsSAHPoolVfs` 3× (200/350/500 ms) on `NoModificationAllowedError`, always passes `preserveOnInitFailure: true` and `forceReinitIfPreviouslyFailed: true`, zeroes `keyBytes` in `finally`, calls `poolUtil.pauseVfs()` best-effort on `close` to release sync access handles cleanly on mobile, and never includes raw SQL error messages in `INTERNAL` errors. `dbClient.ts` detaches/transfers `dbKey`, immediately rejects all pending promises on `worker.terminate()` (WP0 finding), shuts down on `VAULT_LOCKED_EVENT`, `APP_LOGOUT_EVENT`, and `pagehide`, and guards `BroadcastChannel` takeover notifications so listeners fire once per takeover.
+- `presence.ts` also exports `isLocalStoreSupported()`, `readAccountHash()`, `LocalStoreMeta`, and base64url salt helpers shared with `db.worker.ts`. `db.worker.ts` will be emitted as a worker chunk in `dist/assets/` once WP6 imports `dbClient` / `openLocalStore`.
+- `npm run build` (`tsc -b && vite build`) exited 0; `npx eslint src/modules/emotionbook/local/` exited 0 with zero errors or warnings. Ephemeral Node 24 smoke checks passed for `keys.ts`, `presence.ts`, `schema.ts`, `dbOps.ts`, and `multipleciphers-unix` ChaCha20 encryption / `SQLITE_NOTADB` (26).
 
 #### WP6 — Local repository, store provider, hook refactor
 **Goal:** EmotionBook switches between Drive mode and local mode with no UI rewrite.  
@@ -1256,7 +1264,9 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 - `package.json` scripts and devDependencies
 
 **Steps**
-1. **Install** devDependencies `vitest` and `@playwright/test` (plus `fflate` from WP1). Add scripts `"test": "vitest run"`, `"test:watch": "vitest"` and `"test:e2e": "playwright test"`.
+1. **Install** devDependencies `vitest`, `@vitest/coverage-v8`, and `@playwright/test` (plus `fflate` from WP1). Add scripts `"test": "vitest run"`, `"test:watch": "vitest"`, `"test:coverage": "vitest run --coverage"`, and `"test:e2e": "playwright test"`.
+   - In `app/vitest.config.ts`, configure `test.coverage` with `provider: 'v8'`, `reporter: ['text', 'json-summary']`, and `reportsDirectory: 'coverage'` so local runs print a readable summary and CI ([`.github/workflows/unit-tests.yml`](../.github/workflows/unit-tests.yml)) can post the coverage summary from `app/coverage/coverage-summary.json`.
+   - Add `coverage/` to `app/.gitignore`.
 2. **Unit tests** (Vitest, `environment: 'node'`), each with its own file:
    - **WP3 logic:** codec, merge, month key, `prepareRecord`/`toRecordRow`
    - **Reminders:** reminder levels
@@ -1288,7 +1298,7 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 6. **Manual device matrix** (§8.4), recorded in this document before release.
 
 **Done when**
-- [ ] `npm run test` and `npm run test:e2e` pass locally.
+- [ ] `npm run test`, `npm run test:coverage` (producing `app/coverage/coverage-summary.json` for `.github/workflows/unit-tests.yml`), and `npm run test:e2e` pass locally.
 - [ ] Every acceptance criterion in §10 is covered by an automated test or a recorded manual check.
 
 #### WP11 — Docs and release
@@ -1410,7 +1420,7 @@ Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and ma
 ### 11.1 Dependencies
 - **Feature baseline:** FEAT-0014 (EmotionBook module).
 - **New runtime asset:** SQLite3 Multiple Ciphers WASM `v2.8.0-wasm-simd128`, vendored and verified (WP1).
-- **New devDependencies:** `fflate`, `vitest`, `@playwright/test`. (`@sqlite.org/sqlite-wasm` is not needed — WP0 verified the vendored `sqlite3.mjs` runs in Node 24 via `instantiateWasm`.)
+- **New devDependencies:** `fflate`, `vitest`, `@vitest/coverage-v8`, `@playwright/test`. (`@sqlite.org/sqlite-wasm` is not needed — WP0 verified the vendored `sqlite3.mjs` runs in Node 24 via `instantiateWasm`.)
 - **No new runtime npm dependencies.**
 - **Browser APIs:** OPFS, `FileSystemSyncAccessHandle` (dedicated worker), Web Locks, BroadcastChannel, WebCrypto HKDF, `navigator.storage.persist/estimate`.
 

@@ -1,0 +1,145 @@
+export interface LocalStoreMeta {
+  v: 1;
+  salt: string;
+  accountHash: string;
+  createdAt: string;
+  appVersion: string;
+}
+
+export const STORE_ROOT_DIR = 'sm';
+export const META_FILE_NAME = 'meta.json';
+export const SALT_BYTE_LENGTH = 32;
+
+const PID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+export function isValidStorePid(pid: string): boolean {
+  return PID_PATTERN.test(pid);
+}
+
+export function isNotFoundError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'NotFoundError';
+}
+
+export function isLocalStoreSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.storage?.getDirectory === 'function' &&
+    typeof FileSystemFileHandle !== 'undefined' &&
+    'createSyncAccessHandle' in FileSystemFileHandle.prototype &&
+    typeof navigator.locks?.request === 'function' &&
+    typeof Worker !== 'undefined'
+  );
+}
+
+export function encodeSaltBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function decodeSaltBase64Url(value: string): Uint8Array {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padLength = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLength));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function parseLocalStoreMeta(raw: string): LocalStoreMeta | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const obj = parsed as Record<string, unknown>;
+    if (obj.v !== 1) return null;
+    if (typeof obj.salt !== 'string' || !obj.salt) return null;
+    if (typeof obj.accountHash !== 'string' || !obj.accountHash) return null;
+    if (typeof obj.createdAt !== 'string' || !obj.createdAt) return null;
+    if (typeof obj.appVersion !== 'string' || !obj.appVersion) return null;
+    const saltBytes = decodeSaltBase64Url(obj.salt);
+    if (saltBytes.byteLength !== SALT_BYTE_LENGTH) return null;
+    return {
+      v: 1,
+      salt: obj.salt,
+      accountHash: obj.accountHash,
+      createdAt: obj.createdAt,
+      appVersion: obj.appVersion,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getStoreRootDir(): Promise<FileSystemDirectoryHandle | null> {
+  if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') {
+    return null;
+  }
+  try {
+    const root = await navigator.storage.getDirectory();
+    return await root.getDirectoryHandle(STORE_ROOT_DIR, { create: false });
+  } catch (err) {
+    if (isNotFoundError(err)) return null;
+    throw err;
+  }
+}
+
+export async function readMeta(pid: string): Promise<LocalStoreMeta | null> {
+  if (!isValidStorePid(pid)) return null;
+  const smDir = await getStoreRootDir();
+  if (!smDir) return null;
+  try {
+    const pidDir = await smDir.getDirectoryHandle(pid, { create: false });
+    const metaHandle = await pidDir.getFileHandle(META_FILE_NAME, { create: false });
+    const file = await metaHandle.getFile();
+    return parseLocalStoreMeta(await file.text());
+  } catch (err) {
+    if (isNotFoundError(err)) return null;
+    throw err;
+  }
+}
+
+export async function hasLocalStore(pid: string): Promise<boolean> {
+  const meta = await readMeta(pid);
+  return meta !== null;
+}
+
+export async function readAccountHash(pid: string): Promise<string | null> {
+  const meta = await readMeta(pid);
+  return meta ? meta.accountHash : null;
+}
+
+export async function listStores(): Promise<{ pid: string; accountHash: string }[]> {
+  const smDir = await getStoreRootDir();
+  if (!smDir) return [];
+
+  const stores: { pid: string; accountHash: string }[] = [];
+  const iterable = smDir as unknown as {
+    entries(): AsyncIterable<[string, FileSystemHandle]>;
+  };
+
+  for await (const [name, handle] of iterable.entries()) {
+    if (handle.kind !== 'directory' || !isValidStorePid(name)) continue;
+    const meta = await readMeta(name);
+    if (meta) {
+      stores.push({ pid: name, accountHash: meta.accountHash });
+    }
+  }
+
+  return stores;
+}
+
+export async function removeLocalStore(pid: string): Promise<void> {
+  if (!isValidStorePid(pid)) return;
+  const smDir = await getStoreRootDir();
+  if (!smDir) return;
+  try {
+    await smDir.removeEntry(pid, { recursive: true });
+  } catch (err) {
+    if (isNotFoundError(err)) return;
+    throw err;
+  }
+}
