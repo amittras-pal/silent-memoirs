@@ -409,8 +409,150 @@ describe('schema + dbOps against vendored sqlite3mc in Node 24 (WP-5)', () => {
       db4.close();
     }
 
-    // Confirm raw file bytes in Emscripten MEMFS contain no plaintext sentinel.
-    const fsApi = (sqlite3 as unknown as { capi?: { sqlite3_js_vfs_unlink?: (v: string, f: string) => number } }).capi;
-    expect(fsApi).toBeDefined();
+    // Confirm the unencrypted unix VFS rejects the encrypted file with SQLITE_NOTADB (26).
+    // Note: raw OPFS byte scanning for plaintext sentinels runs in Playwright E2E.
+    const plainDb = new sqlite3.oo1.DB({
+      filename,
+      vfs: 'unix',
+      flags: 'r',
+    });
+    try {
+      let plainCode: number | null = null;
+      try {
+        plainDb.selectValue('SELECT count(*) FROM sqlite_master');
+      } catch (err) {
+        plainCode =
+          typeof err === 'object' && err !== null && 'resultCode' in err
+            ? Number((err as { resultCode: number }).resultCode) & 0xff
+            : null;
+      }
+      expect(plainCode).toBe(sqlite3.capi.SQLITE_NOTADB);
+      expect(plainCode).toBe(26);
+    } finally {
+      plainDb.close();
+    }
+  });
+
+  it('clamps timestamps against backward clock skew and future legacy occurredAt (M-03)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const initial = makeRow({
+        id: 'skew-1',
+        date: new Date(2026, 0, 10, 9, 0),
+        situation: 'Initial',
+        updatedAt: 5000,
+      });
+      dbOps.putRecord(db, initial, 5000);
+
+      // Backward clock jump on update clamps updated_at above existing.updatedAt + 1.
+      const skewedUpdate = makeRow({
+        id: 'skew-1',
+        date: new Date(2026, 0, 10, 9, 0),
+        situation: 'Updated after NTP jump',
+        updatedAt: 2000,
+      });
+      dbOps.putRecord(db, skewedUpdate, 2000);
+      expect(
+        db.selectValue<number>('SELECT updated_at FROM record WHERE id = ?', ['skew-1'])
+      ).toBe(5001);
+
+      // Backward clock jump on delete clamps deleted_at and updated_at above existing.updatedAt + 1.
+      dbOps.deleteRecord(db, 'skew-1', 1000, 1000);
+      expect(
+        db.selectObject<{ updatedAt: number; deletedAt: number }>(
+          'SELECT updated_at AS updatedAt, deleted_at AS deletedAt FROM record WHERE id = ?',
+          ['skew-1']
+        )
+      ).toEqual({ updatedAt: 5002, deletedAt: 5002 });
+
+      // Legacy record with future-dated occurredAt is capped to merge `now`.
+      const now = Date.parse('2026-12-23T00:00:00.000Z');
+      const futureLegacy = makeRow({
+        id: 'leg-future',
+        date: new Date('2099-05-01T10:00:00.000Z'),
+        situation: 'Typo year 2099',
+        updatedAt: 0,
+      });
+      dbOps.mergeRemote(
+        db,
+        { name: '2099.age', id: 'f-2099', md5: 'm-2099', kind: 'legacy-year', partitionKey: '2099' },
+        [futureLegacy],
+        [],
+        now
+      );
+      expect(
+        db.selectValue<number>('SELECT updated_at FROM record WHERE id = ?', ['leg-future'])
+      ).toBe(now);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('clears month_dirty when a remote pull replaces every dirty row with nothing kept, and keeps it otherwise (M-08)', async () => {
+    const db = await openMemoryDb();
+    try {
+      // Case 1: single dirty local row overwritten by newer remote -> month_dirty cleared.
+      dbOps.putRecord(
+        db,
+        makeRow({ id: 'win-1', date: new Date(2026, 5, 1, 9, 0), situation: 'Local older', updatedAt: 1000 }),
+        1000
+      );
+      expect(dbOps.getDirtyMonths(db).map((d) => d.monthKey)).toEqual(['2026-06']);
+
+      dbOps.mergeRemote(
+        db,
+        { name: '2026-06.age', id: 'f-jun', md5: 'm1', kind: 'month', partitionKey: '2026-06' },
+        [makeRow({ id: 'win-1', date: new Date(2026, 5, 1, 9, 0), situation: 'Remote newer', updatedAt: 2000, monthKey: '2026-06' })],
+        [],
+        2500
+      );
+      expect(dbOps.getDirtyMonths(db)).toEqual([]);
+      expect(dbOps.getSyncSummary(db).unsyncedSince).toBeNull();
+
+      // Case 2: local also has an unsynced insert not in remote -> month_dirty remains.
+      dbOps.putRecord(
+        db,
+        makeRow({ id: 'old-edit', date: new Date(2026, 6, 1, 9, 0), situation: 'Local older', updatedAt: 1000 }),
+        1000
+      );
+      dbOps.putRecord(
+        db,
+        makeRow({ id: 'local-only', date: new Date(2026, 6, 2, 9, 0), situation: 'Local only', updatedAt: 1500 }),
+        1500
+      );
+      dbOps.mergeRemote(
+        db,
+        { name: '2026-07.age', id: 'f-jul', md5: 'm2', kind: 'month', partitionKey: '2026-07' },
+        [makeRow({ id: 'old-edit', date: new Date(2026, 6, 1, 9, 0), situation: 'Remote newer', updatedAt: 3000, monthKey: '2026-07' })],
+        [],
+        3500
+      );
+      expect(dbOps.getDirtyMonths(db).map((d) => d.monthKey)).toEqual(['2026-07']);
+
+      // Case 3: remote keeps a newer local record (kept > 0) -> month_dirty remains.
+      dbOps.putRecord(
+        db,
+        makeRow({ id: 'k-1', date: new Date(2026, 7, 1, 9, 0), situation: 'Local older', updatedAt: 1000 }),
+        1000
+      );
+      dbOps.putRecord(
+        db,
+        makeRow({ id: 'k-2', date: new Date(2026, 7, 2, 9, 0), situation: 'Local newer', updatedAt: 5000 }),
+        5000
+      );
+      dbOps.mergeRemote(
+        db,
+        { name: '2026-08.age', id: 'f-aug', md5: 'm3', kind: 'month', partitionKey: '2026-08' },
+        [
+          makeRow({ id: 'k-1', date: new Date(2026, 7, 1, 9, 0), situation: 'Remote wins', updatedAt: 2000, monthKey: '2026-08' }),
+          makeRow({ id: 'k-2', date: new Date(2026, 7, 2, 9, 0), situation: 'Remote older', updatedAt: 1000, monthKey: '2026-08' }),
+        ],
+        [],
+        5500
+      );
+      expect(dbOps.getDirtyMonths(db).map((d) => d.monthKey)).toEqual(['2026-07', '2026-08']);
+    } finally {
+      db.close();
+    }
   });
 });

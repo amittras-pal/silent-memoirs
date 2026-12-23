@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgeIdentity } from '../../../lib/crypto';
 import { getLiveSyncState, clearLiveSyncState } from '../sync/liveState';
 import { DbClientError, type EmotionBookDbClient } from './dbClient';
-import { openLocalStore } from './openLocalStore';
+import { openLocalStore, openLocalStoreOnce } from './openLocalStore';
 
 describe('openLocalStore (WP-5 / WP-7)', () => {
   const identity: AgeIdentity = {
@@ -67,5 +67,54 @@ describe('openLocalStore (WP-5 / WP-7)', () => {
     expect(capturedKeyRef).not.toBeNull();
     expect(capturedKeyRef!.every((b) => b === 0)).toBe(true);
     expect(client.shutdown).toHaveBeenCalledWith('open-failed');
+  });
+
+  it('deduplicates concurrent openLocalStoreOnce calls and skips restarting an open client (H-01)', async () => {
+    const pid = 'pid-once';
+    clearLiveSyncState(pid);
+    const salt = new Uint8Array(32).fill(3);
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+
+    let openFlag = false;
+    let pidVal: string | null = null;
+    const client = {
+      get isOpen() {
+        return openFlag;
+      },
+      get pid() {
+        return pidVal;
+      },
+      start: vi.fn(async (p: string) => {
+        await startGate;
+        pidVal = p;
+        return { salt, created: false };
+      }),
+      open: vi.fn(async () => {
+        openFlag = true;
+        return { schemaVersion: 1 };
+      }),
+      shutdown: vi.fn(async () => {
+        openFlag = false;
+        pidVal = null;
+      }),
+    } as unknown as EmotionBookDbClient;
+
+    const p1 = openLocalStoreOnce({ pid, accountHash: 'acct-1', identity, client });
+    const p2 = openLocalStoreOnce({ pid, accountHash: 'acct-1', identity, client });
+    releaseStart();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ created: false, schemaVersion: 1 });
+    expect(r2).toEqual({ created: false, schemaVersion: 1 });
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(client.open).toHaveBeenCalledTimes(1);
+
+    // Calling again once open returns without calling start() or open().
+    const r3 = await openLocalStoreOnce({ pid, accountHash: 'acct-1', identity, client });
+    expect(r3).toEqual({ created: false, schemaVersion: 1 });
+    expect(client.start).toHaveBeenCalledTimes(1);
+    clearLiveSyncState(pid);
   });
 });

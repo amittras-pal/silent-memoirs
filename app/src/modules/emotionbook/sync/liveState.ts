@@ -2,6 +2,7 @@ import type { SyncProgress } from './types';
 
 export interface LiveSyncState {
   open: boolean;
+  bootstrapComplete: boolean | null;
   schemaVersion: number | null;
   unsyncedCount: number | null;
   syncing: boolean;
@@ -11,6 +12,7 @@ export interface LiveSyncState {
 
 export const EMPTY_LIVE_SYNC_STATE: LiveSyncState = {
   open: false,
+  bootstrapComplete: null,
   schemaVersion: null,
   unsyncedCount: null,
   syncing: false,

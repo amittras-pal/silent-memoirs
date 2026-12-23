@@ -217,6 +217,14 @@ describe('enrollment and removal (WP-7 / WP-9)', () => {
     expect(locked.removeEntry).not.toHaveBeenCalled();
     expect(readStatusBeacon(pid)?.enrolled).toBe(true);
 
+    // When a sync is running in the same tab, surface the syncing-specific message (M-09).
+    setLiveSyncState(pid, { syncing: true });
+    await expect(removeLocalStoreData(pid, closedClient)).rejects.toMatchObject({
+      code: 'LOCKED_BY_OTHER_TAB',
+      message: expect.stringMatching(/currently syncing/i),
+    });
+    setLiveSyncState(pid, { syncing: false });
+
     const unlocked = installSupportedNavigator({ lockAvailable: true });
     await removeLocalStoreData(pid, closedClient);
     expect(unlocked.removeEntry).toHaveBeenCalledWith(pid, { recursive: true });

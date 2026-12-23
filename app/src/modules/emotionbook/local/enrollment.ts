@@ -1,12 +1,12 @@
 import type { AgeIdentity } from '../../../lib/crypto';
 import type { EmotionBookDriveGateway } from '../data/driveGateway';
-import { clearLiveSyncState, setLiveSyncState } from '../sync/liveState';
+import { clearLiveSyncState, getLiveSyncState, setLiveSyncState } from '../sync/liveState';
 import { clearPrefs } from '../sync/prefs';
 import { clearStatusBeacon } from '../sync/statusBeacon';
 import type { BootstrapProgress, BootstrapResult } from '../sync/types';
 import { bootstrapLocalStore } from './bootstrap';
 import { dbClient, DbClientError, type EmotionBookDbClient } from './dbClient';
-import { openLocalStore } from './openLocalStore';
+import { openLocalStoreOnce } from './openLocalStore';
 import { isLocalStoreSupported, removeLocalStore } from './presence';
 
 export interface EnrollLocalStoreArgs {
@@ -68,9 +68,15 @@ export async function removeLocalStoreData(
   } else if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
     await navigator.locks.request(`sm-eb-db-${pid}`, { ifAvailable: true }, async (lock) => {
       if (!lock) {
+        if (getLiveSyncState(pid).syncing) {
+          throw new DbClientError(
+            'LOCKED_BY_OTHER_TAB',
+            'EmotionBook is currently syncing. Wait for sync to finish before removing local data.'
+          );
+        }
         throw new DbClientError(
           'LOCKED_BY_OTHER_TAB',
-          'EmotionBook is open in another tab. Close it or take over before removing local data.'
+          'EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data.'
         );
       }
       await removeLocalStore(pid);
@@ -98,7 +104,7 @@ export async function enrollLocalStore(
   const persisted = await requestPersistentStorage();
 
   if (!(client.isOpen && client.pid === args.pid)) {
-    const opened = await openLocalStore({
+    const opened = await openLocalStoreOnce({
       pid: args.pid,
       accountHash: args.accountHash,
       identity: args.identity,
@@ -106,8 +112,14 @@ export async function enrollLocalStore(
     });
     if (opened.created) {
       await client.call({ kind: 'setKv', key: 'bootstrap_state', value: 'pending' });
+      setLiveSyncState(args.pid, {
+        open: true,
+        bootstrapComplete: false,
+        schemaVersion: opened.schemaVersion,
+      });
+    } else {
+      setLiveSyncState(args.pid, { open: true, schemaVersion: opened.schemaVersion });
     }
-    setLiveSyncState(args.pid, { open: true, schemaVersion: opened.schemaVersion });
   }
 
   const bootstrap = await bootstrapLocalStore(

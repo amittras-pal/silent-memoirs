@@ -379,4 +379,187 @@ describe('syncEmotionBook (WP-8)', () => {
       db.close();
     }
   });
+
+  it('skips pushing or trashing a dirty month whose remote pull failed (C-01)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      const pid = 'pid-c01';
+      const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+
+      // 2026-01 has remote changes, AND local moved/deleted its record so local 2026-01 is empty (dirty).
+      const janBytes = await encryptMonth(
+        '2026-01',
+        [{ id: 'r-remote', dateTime: new Date(2026, 0, 5, 9, 0).toISOString(), situation: 'Remote only', updatedAt: t0 + 100 }],
+        [],
+        t0 + 100
+      );
+      gateway.seedFile('2026-01.age', janBytes);
+      // Mark local 2026-01 dirty with an empty snapshot (move out).
+      dbOps.putRecord(db, makeRow('r-moved', new Date(2026, 0, 2, 9, 0), 'Old', t0, '2026-01'), t0);
+      dbOps.putRecord(db, makeRow('r-moved', new Date(2026, 1, 2, 9, 0), 'Moved', t0 + 500, '2026-02'), t0 + 500);
+
+      // Fail downloading 2026-01.age.
+      const origDownload = gateway.download.bind(gateway);
+      gateway.download = async (file) => {
+        if (file.name === '2026-01.age') {
+          throw new Error('HTTP 500 transient failure');
+        }
+        return origDownload(file);
+      };
+
+      await expect(
+        syncEmotionBook(
+          { gateway, identity, db: client, pid, ensureFreshToken: async () => {}, now: () => t0 + 1000 },
+          { reason: 'manual' }
+        )
+      ).rejects.toThrow('Failed to pull 2026-01.age');
+
+      // 2026-01.age must NOT be overwritten or trashed, and remains dirty.
+      expect(gateway.isTrashed('2026-01.age')).toBe(false);
+      expect(gateway.getBytes('2026-01.age')).toEqual(janBytes);
+      expect(dbOps.getDirtyMonths(db).map((d) => d.monthKey)).toContain('2026-01');
+      // Healthy dirty month 2026-02 still pushed cleanly.
+      expect(gateway.hasFile('2026-02.age')).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps legacy file on Drive when verifyLegacyMigrated returns false (T-03)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+
+      const legacyJson = JSON.stringify({
+        version: 1,
+        year: '2025',
+        records: [
+          { id: 'leg-1', dateTime: new Date(2025, 0, 5, 9, 0).toISOString(), situation: 'One', automaticThoughts: '', emotionIntensity: 50 },
+          { id: 'leg-2', dateTime: new Date(2025, 1, 5, 9, 0).toISOString(), situation: 'Two', automaticThoughts: '', emotionIntensity: 50 },
+        ],
+      });
+      gateway.seedFile('2025.age', await encryptData(identity.publicKey, legacyJson));
+
+      // Seed 2025-01.age with leg-1, but overwrite 2025-02.age with an empty month file before verify.
+      const emptyFebBytes = await encryptMonth('2025-02', [], [], t0);
+      const origUpload = gateway.upload.bind(gateway);
+      gateway.upload = async (name, bytes) => {
+        const meta = await origUpload(name, bytes);
+        if (name === '2025-02.age') {
+          gateway.seedFile('2025-02.age', emptyFebBytes);
+        }
+        return meta;
+      };
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const report = await syncEmotionBook(
+          { gateway, identity, db: client, ensureFreshToken: async () => {}, now: () => t0 },
+          { reason: 'manual' }
+        );
+        expect(report.trashed).not.toContain('2025.age');
+        expect(gateway.isTrashed('2025.age')).toBe(false);
+        expect(dbOps.getDriveFiles(db).find((f) => f.name === '2025.age')?.state).toBe('active');
+      } finally {
+        warnSpy.mockRestore();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('trashes a month file when only expired (>365d) tombstones remain (T-03)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+      const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+      // Seed a month file containing a record.
+      dbOps.putRecord(db, makeRow('old-rec', new Date(2025, 0, 5, 9, 0), 'Old', t0 - 400 * MS_PER_DAY, '2025-01'), t0 - 400 * MS_PER_DAY);
+      await syncEmotionBook(
+        { gateway, identity, db: client, ensureFreshToken: async () => {}, now: () => t0 - 400 * MS_PER_DAY },
+        { reason: 'manual' }
+      );
+      expect(gateway.hasFile('2025-01.age')).toBe(true);
+
+      // Delete it 366 days before t0 so the tombstone is expired on sync at t0.
+      dbOps.deleteRecord(db, 'old-rec', t0 - 366 * MS_PER_DAY, t0 - 366 * MS_PER_DAY);
+      const report = await syncEmotionBook(
+        { gateway, identity, db: client, ensureFreshToken: async () => {}, now: () => t0 },
+        { reason: 'manual' }
+      );
+
+      expect(report.trashed).toEqual(['2025-01.age']);
+      expect(gateway.isTrashed('2025-01.age')).toBe(true);
+      expect(dbOps.getDriveFiles(db).find((f) => f.name === '2025-01.age')).toBeUndefined();
+      expect(dbOps.getDirtyMonths(db)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('records sanitized error when ensureFreshToken fails with a non-auth error (T-03)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      const pid = 'pid-tok-fail';
+
+      await expect(
+        syncEmotionBook(
+          {
+            gateway,
+            identity,
+            db: client,
+            pid,
+            ensureFreshToken: async () => {
+              throw new Error('Failed to fetch token');
+            },
+          },
+          { reason: 'manual' }
+        )
+      ).rejects.toThrow('Network error while syncing with Google Drive.');
+      expect(readStatusBeacon(pid)?.lastError).toBe('Network error while syncing with Google Drive.');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('does not re-upload a month when remote LWW win overwrites the only dirty local edit (M-08)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+
+      dbOps.putRecord(db, makeRow('r-lose', new Date(2026, 11, 10, 9, 0), 'Local older', t0 + 1000, '2026-12'), t0);
+      gateway.seedFile(
+        '2026-12.age',
+        await encryptMonth(
+          '2026-12',
+          [{ id: 'r-lose', dateTime: new Date(2026, 11, 10, 9, 0).toISOString(), situation: 'Remote newer', updatedAt: t0 + 9000 }],
+          [],
+          t0 + 9000
+        )
+      );
+
+      const report = await syncEmotionBook(
+        { gateway, identity, db: client, ensureFreshToken: async () => {}, now: () => t0 + 10_000 },
+        { reason: 'manual' }
+      );
+      expect(report.pulled).toEqual(['2026-12.age']);
+      expect(report.remoteWins).toBe(1);
+      expect(report.uploaded).toEqual([]);
+      expect(gateway.getStats().uploadCalls).toBe(0);
+      expect(dbOps.getDirtyMonths(db)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });

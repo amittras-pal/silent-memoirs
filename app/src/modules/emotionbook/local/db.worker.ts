@@ -264,7 +264,10 @@ async function readOrCreateMeta(
       }
       const meta = parseLocalStoreMeta(new TextDecoder().decode(bytes.subarray(0, offset)));
       if (!meta) {
-        throw new WorkerDbError('INTERNAL', 'Store metadata file is invalid.');
+        throw new WorkerDbError(
+          'STORE_CORRUPT',
+          'Store metadata file is corrupted and cannot be read.'
+        );
       }
       return { salt: decodeSaltBase64Url(meta.salt), created: false };
     } finally {
@@ -438,22 +441,35 @@ function handleClose(): void {
 
 async function handleWipe(): Promise<void> {
   const pidToDelete = activePid;
+  let wipeError: unknown = null;
+  let hasError = false;
   try {
     closeOpenDb();
     if (poolUtil) {
-      await poolUtil.removeVfs();
-      poolUtil = null;
+      try {
+        await poolUtil.removeVfs();
+      } catch (err) {
+        hasError = true;
+        wipeError = err;
+        pausePoolBestEffort();
+      } finally {
+        poolUtil = null;
+      }
     }
     if (pidToDelete) {
-      const root = await navigator.storage.getDirectory();
       try {
+        const root = await navigator.storage.getDirectory();
         const smDir = await root.getDirectoryHandle(STORE_ROOT_DIR, { create: false });
         await smDir.removeEntry(pidToDelete, { recursive: true });
       } catch (err) {
-        if (!isNotFoundError(err)) {
-          throw err;
+        if (!isNotFoundError(err) && !hasError) {
+          hasError = true;
+          wipeError = err;
         }
       }
+    }
+    if (hasError) {
+      throw wipeError;
     }
   } finally {
     activePid = null;

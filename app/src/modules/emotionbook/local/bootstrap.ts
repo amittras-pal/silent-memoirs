@@ -1,13 +1,22 @@
 import { decryptData, type AgeIdentity } from '../../../lib/crypto';
+import { UnauthorizedError } from '../../../lib/storage';
 import { classifyFileName, parseRemoteFile } from '../data/codec';
 import type { EmotionBookDriveGateway, RemoteFileMeta } from '../data/driveGateway';
 import { setLiveSyncState } from '../sync/liveState';
 import { writeStatusBeacon } from '../sync/statusBeacon';
 import type { BootstrapProgress, BootstrapResult } from '../sync/types';
-import type { EmotionBookDbClient } from './dbClient';
+import { DbClientError, type EmotionBookDbClient } from './dbClient';
 import type { DriveFileRow } from './dbProtocol';
 
 const MONTH_DOWNLOAD_CONCURRENCY = 3;
+
+interface InFlightBootstrap {
+  pid?: string;
+  listeners: Set<(progress: BootstrapProgress) => void>;
+  promise: Promise<BootstrapResult>;
+}
+
+const inFlightBootstraps = new WeakMap<EmotionBookDbClient, InFlightBootstrap>();
 
 export interface BootstrapContext {
   gateway: EmotionBookDriveGateway;
@@ -63,7 +72,10 @@ async function pullAndMergeFile(
   let bytes: Uint8Array;
   try {
     bytes = await ctx.gateway.download(file);
-  } catch {
+  } catch (err) {
+    if (err instanceof UnauthorizedError || err instanceof DbClientError) {
+      throw err;
+    }
     throw new Error(`Failed to download ${file.name} from Google Drive.`);
   }
 
@@ -96,9 +108,9 @@ async function pullAndMergeFile(
   return { invalid: parsed.invalid };
 }
 
-export async function bootstrapLocalStore(
+async function runBootstrapLocalStore(
   ctx: BootstrapContext,
-  onProgress?: (progress: BootstrapProgress) => void
+  emitProgress: (progress: BootstrapProgress) => void
 ): Promise<BootstrapResult> {
   const clock = ctx.now ?? (() => Date.now());
 
@@ -152,14 +164,14 @@ export async function bootstrapLocalStore(
     }
   }
 
-  onProgress?.({ done, total: totalFiles });
+  emitProgress({ done, total: totalFiles });
 
   await mapWithConcurrency(pendingMonths, MONTH_DOWNLOAD_CONCURRENCY, async (file) => {
     const result = await pullAndMergeFile(ctx, file, clock());
     invalidCount += result.invalid;
     pulledFiles.push(file.name);
     done++;
-    onProgress?.({ done, total: totalFiles });
+    emitProgress({ done, total: totalFiles });
   });
 
   for (const file of pendingLegacy) {
@@ -167,7 +179,7 @@ export async function bootstrapLocalStore(
     invalidCount += result.invalid;
     pulledFiles.push(file.name);
     done++;
-    onProgress?.({ done, total: totalFiles });
+    emitProgress({ done, total: totalFiles });
   }
 
   const completedAt = clock();
@@ -185,6 +197,7 @@ export async function bootstrapLocalStore(
     });
     setLiveSyncState(ctx.pid, {
       open: true,
+      bootstrapComplete: true,
       unsyncedCount: summary.unsyncedCount,
       ...(pulledFiles.length > 0 ? { lastPulledAt: completedAt } : {}),
     });
@@ -196,4 +209,46 @@ export async function bootstrapLocalStore(
     totalFiles,
     invalidCount,
   };
+}
+
+export async function bootstrapLocalStore(
+  ctx: BootstrapContext,
+  onProgress?: (progress: BootstrapProgress) => void
+): Promise<BootstrapResult> {
+  const existing = inFlightBootstraps.get(ctx.db);
+  if (existing && existing.pid === ctx.pid) {
+    if (onProgress) {
+      existing.listeners.add(onProgress);
+    }
+    return existing.promise.finally(() => {
+      if (onProgress) {
+        existing.listeners.delete(onProgress);
+      }
+    });
+  }
+
+  const listeners = new Set<(progress: BootstrapProgress) => void>();
+  if (onProgress) {
+    listeners.add(onProgress);
+  }
+  const emitProgress = (progress: BootstrapProgress) => {
+    for (const listener of listeners) {
+      listener(progress);
+    }
+  };
+
+  const promise = runBootstrapLocalStore(ctx, emitProgress);
+  const entry: InFlightBootstrap = { pid: ctx.pid, listeners, promise };
+  inFlightBootstraps.set(ctx.db, entry);
+
+  try {
+    return await promise;
+  } finally {
+    if (onProgress) {
+      listeners.delete(onProgress);
+    }
+    if (inFlightBootstraps.get(ctx.db) === entry) {
+      inFlightBootstraps.delete(ctx.db);
+    }
+  }
 }

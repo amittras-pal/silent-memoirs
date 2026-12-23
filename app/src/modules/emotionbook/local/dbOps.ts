@@ -174,12 +174,18 @@ export function putRecord(
   row: RecordRow,
   now: number = Date.now()
 ): PutRecordResult {
-  const prevMonth = db.selectValue<string>('SELECT month_key FROM record WHERE id = ?', [row.id]);
+  const existing = db.selectObject<{ monthKey: string; updatedAt: number }>(
+    'SELECT month_key AS monthKey, updated_at AS updatedAt FROM record WHERE id = ?',
+    [row.id]
+  );
+  const clampedUpdatedAt = existing
+    ? Math.max(toInt(row.updatedAt), toInt(existing.updatedAt) + 1)
+    : toInt(row.updatedAt);
   const seq = allocNextSeq(db);
-  upsertLiveRecord(db, row, row.monthKey, row.year, row.updatedAt, seq);
+  upsertLiveRecord(db, row, row.monthKey, row.year, clampedUpdatedAt, seq);
   markMonthDirty(db, row.monthKey, 'local', 0, now, seq);
-  if (typeof prevMonth === 'string' && prevMonth !== row.monthKey) {
-    markMonthDirty(db, prevMonth, 'local', 1, now, seq);
+  if (existing && existing.monthKey !== row.monthKey) {
+    markMonthDirty(db, existing.monthKey, 'local', 1, now, seq);
   }
   return { changeSeq: seq };
 }
@@ -192,10 +198,14 @@ export function deleteRecord(
 ): DeleteRecordResult {
   const existing = db.selectObject<{
     monthKey: string;
+    updatedAt: number;
     deletedAt: number | null;
     changeSeq: number;
   }>(
-    `SELECT month_key AS monthKey, deleted_at AS deletedAt, change_seq AS changeSeq
+    `SELECT month_key AS monthKey,
+            updated_at AS updatedAt,
+            deleted_at AS deletedAt,
+            change_seq AS changeSeq
      FROM record
      WHERE id = ?`,
     [id]
@@ -209,7 +219,7 @@ export function deleteRecord(
   }
 
   const seq = allocNextSeq(db);
-  const ts = toInt(deletedAt);
+  const ts = Math.max(toInt(deletedAt), toInt(existing.updatedAt) + 1);
   db.exec(
     `UPDATE record
      SET situation = '',
@@ -273,6 +283,7 @@ export function mergeRemote(
   let replaced = 0;
   let kept = 0;
   let tombstoned = 0;
+  let replacedByRemote = 0;
   const migrationMonths = new Set<string>();
 
   for (const row of rows) {
@@ -293,7 +304,9 @@ export function mergeRemote(
     const targetMonthKey = file.kind === 'month' ? file.partitionKey : row.monthKey;
     const targetYear = yearOfMonthKey(targetMonthKey);
     const storedUpdatedAt =
-      file.kind === 'legacy-year' && row.updatedAt === 0 ? row.occurredAt : row.updatedAt;
+      file.kind === 'legacy-year' && row.updatedAt === 0
+        ? Math.min(toInt(row.occurredAt), toInt(now))
+        : toInt(row.updatedAt);
 
     upsertLiveRecord(db, row, targetMonthKey, targetYear, storedUpdatedAt, 0);
 
@@ -304,6 +317,7 @@ export function mergeRemote(
       }
     } else {
       replaced++;
+      replacedByRemote++;
     }
   }
 
@@ -365,12 +379,32 @@ export function mergeRemote(
         );
       }
       db.exec('DELETE FROM record_emotion WHERE record_id = ?', { bind: [tombstone.id] });
+      replacedByRemote++;
     }
     tombstoned++;
   }
 
   for (const monthKey of migrationMonths) {
     markMonthDirty(db, monthKey, 'migration', 0, now, 0);
+  }
+
+  if (
+    file.kind === 'month' &&
+    replacedByRemote > 0 &&
+    kept === 0 &&
+    !migrationMonths.has(file.partitionKey)
+  ) {
+    const remainingDirtyRows = Number(
+      db.selectValue(
+        'SELECT count(*) FROM record WHERE month_key = ? AND change_seq > 0',
+        [file.partitionKey]
+      ) ?? 0
+    );
+    if (remainingDirtyRows === 0) {
+      db.exec("DELETE FROM month_dirty WHERE month_key = ? AND reason = 'local'", {
+        bind: [file.partitionKey],
+      });
+    }
   }
 
   db.exec(

@@ -242,4 +242,104 @@ describe('dbClient (WP-5)', () => {
     await vi.advanceTimersByTimeAsync(3100);
     await assertion;
   });
+
+  it('deduplicates concurrent start() calls for the same store without killing the active worker (H-01)', async () => {
+    const { dbClient } = await import('./dbClient');
+    workerHandler = (worker, msg) => {
+      if (msg.request.kind === 'start') {
+        setTimeout(() => {
+          worker.respond({
+            id: msg.id,
+            ok: true,
+            result: { salt: new Uint8Array(32).fill(7), created: false },
+          });
+        }, 10);
+      } else if (msg.request.kind === 'close') {
+        worker.respond({ id: msg.id, ok: true, result: undefined });
+      }
+    };
+
+    const p1 = dbClient.start('pid-same', 'acct-1', '1.1.0');
+    const p2 = dbClient.start('pid-same', 'acct-1', '1.1.0');
+    expect(p1).toBe(p2);
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.salt[0]).toBe(7);
+    expect(r2.salt[0]).toBe(7);
+    expect(workerRecords).toHaveLength(1);
+    expect(workerRecords[0].terminated).toBe(false);
+
+    await dbClient.shutdown('manual');
+  });
+
+  it('handles pagehide, worker.onerror, and open() with a Uint8Array subarray (T-03)', async () => {
+    const { dbClient } = await import('./dbClient');
+    workerHandler = (worker, msg) => {
+      if (msg.request.kind === 'start') {
+        worker.respond({
+          id: msg.id,
+          ok: true,
+          result: { salt: new Uint8Array(32), created: false },
+        });
+      } else if (msg.request.kind === 'open') {
+        worker.respond({ id: msg.id, ok: true, result: { schemaVersion: 1 } });
+      } else if (msg.request.kind === 'close') {
+        worker.respond({ id: msg.id, ok: true, result: undefined });
+      }
+    };
+
+    await dbClient.start('pid-sub', 'acct-1');
+    const backing = new Uint8Array(64).fill(0xaa);
+    const subarray = backing.subarray(16, 48);
+    await dbClient.open(subarray);
+
+    const openMsg = workerRecords[0].messages.find((m) => m.data.request.kind === 'open')!;
+    const transferred = openMsg.transfer?.[0] as ArrayBuffer;
+    expect(transferred).not.toBe(backing.buffer);
+    expect(transferred.byteLength).toBe(32);
+    expect(subarray.every((b) => b === 0)).toBe(true);
+    expect(backing.slice(0, 16).every((b) => b === 0xaa)).toBe(true);
+
+    // pagehide triggers shutdown.
+    env.windowTarget.dispatchEvent(new Event('pagehide'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(workerRecords[0].terminated).toBe(true);
+    expect(dbClient.isOpen).toBe(false);
+
+    // worker.onerror terminates immediately and rejects pending calls.
+    await dbClient.start('pid-err', 'acct-1');
+    const pending = dbClient.call({ kind: 'listYears' });
+    workerRecords[1].instance.onerror?.(new Event('error'));
+    await expect(pending).rejects.toMatchObject({ code: 'NOT_OPEN' });
+    expect(workerRecords[1].terminated).toBe(true);
+  });
+
+  it('waits for an in-flight wipe in shutdown() instead of terminating immediately (M-11)', async () => {
+    vi.useFakeTimers();
+    const { dbClient } = await import('./dbClient');
+    let finishWipe!: () => void;
+
+    workerHandler = (worker, msg) => {
+      if (msg.request.kind === 'start') {
+        worker.respond({
+          id: msg.id,
+          ok: true,
+          result: { salt: new Uint8Array(32), created: false },
+        });
+      } else if (msg.request.kind === 'wipe') {
+        finishWipe = () => worker.respond({ id: msg.id, ok: true, result: undefined });
+      }
+    };
+
+    await dbClient.start('pid-wipe', 'acct-1');
+    const wipePromise = dbClient.call({ kind: 'wipe' });
+    const shutdownPromise = dbClient.shutdown('lock');
+
+    // After 600ms (> CLOSE_TIMEOUT_MS), worker should still be alive waiting for wipe.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(workerRecords[0].terminated).toBe(false);
+
+    finishWipe();
+    await Promise.all([wipePromise, shutdownPromise]);
+    expect(workerRecords[0].terminated).toBe(true);
+  });
 });

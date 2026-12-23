@@ -88,24 +88,35 @@ async function getStoreRootDir(): Promise<FileSystemDirectoryHandle | null> {
   }
 }
 
-export async function readMeta(pid: string): Promise<LocalStoreMeta | null> {
-  if (!isValidStorePid(pid)) return null;
+export type LocalStoreInspection =
+  | { status: 'missing' }
+  | { status: 'corrupt' }
+  | { status: 'valid'; meta: LocalStoreMeta };
+
+export async function inspectLocalStore(pid: string): Promise<LocalStoreInspection> {
+  if (!isValidStorePid(pid)) return { status: 'missing' };
   const smDir = await getStoreRootDir();
-  if (!smDir) return null;
+  if (!smDir) return { status: 'missing' };
   try {
     const pidDir = await smDir.getDirectoryHandle(pid, { create: false });
     const metaHandle = await pidDir.getFileHandle(META_FILE_NAME, { create: false });
     const file = await metaHandle.getFile();
-    return parseLocalStoreMeta(await file.text());
+    const meta = parseLocalStoreMeta(await file.text());
+    return meta ? { status: 'valid', meta } : { status: 'corrupt' };
   } catch (err) {
-    if (isNotFoundError(err)) return null;
+    if (isNotFoundError(err)) return { status: 'missing' };
     throw err;
   }
 }
 
+export async function readMeta(pid: string): Promise<LocalStoreMeta | null> {
+  const inspection = await inspectLocalStore(pid);
+  return inspection.status === 'valid' ? inspection.meta : null;
+}
+
 export async function hasLocalStore(pid: string): Promise<boolean> {
-  const meta = await readMeta(pid);
-  return meta !== null;
+  const inspection = await inspectLocalStore(pid);
+  return inspection.status === 'valid';
 }
 
 export async function readAccountHash(pid: string): Promise<string | null> {

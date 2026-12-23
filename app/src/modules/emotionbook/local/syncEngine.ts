@@ -229,6 +229,7 @@ async function runSync(
     const toPull = [...toPullMonths, ...toPullLegacy];
 
     const pullErrors: string[] = [];
+    const failedPullMonths = new Set<string>();
     reportProgress({ phase: 'pull', done: 0, total: toPull.length });
     for (let i = 0; i < toPull.length; i++) {
       const file = toPull[i];
@@ -258,6 +259,10 @@ async function runSync(
         if (err instanceof UnauthorizedError || err instanceof DbClientError) {
           throw err;
         }
+        const classified = classifyFileName(file.name);
+        if (classified?.kind === 'month') {
+          failedPullMonths.add(classified.partitionKey);
+        }
         pullErrors.push(sanitizeSyncError(err, `Failed to pull ${file.name}.`));
       }
       reportProgress({ phase: 'pull', done: i + 1, total: toPull.length });
@@ -270,6 +275,10 @@ async function runSync(
 
     for (let i = 0; i < dirtyMonths.length; i++) {
       const dirty = dirtyMonths[i];
+      if (failedPullMonths.has(dirty.monthKey)) {
+        reportProgress({ phase: 'push', done: i + 1, total: dirtyMonths.length });
+        continue;
+      }
       const fileName = `${dirty.monthKey}.age`;
       try {
         const currentNow = clock();

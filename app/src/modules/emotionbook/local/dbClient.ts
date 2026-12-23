@@ -11,6 +11,7 @@ import type {
 } from './dbProtocol';
 
 const CLOSE_TIMEOUT_MS = 500;
+const WIPE_WAIT_TIMEOUT_MS = 2000;
 const TAKEOVER_TIMEOUT_MS = 3000;
 const TAKEOVER_RETRY_DELAY_MS = 120;
 
@@ -90,6 +91,8 @@ class LocalDbClient implements EmotionBookDbClient {
   private startedState = false;
   private lifecycleAttached = false;
   private shutdownPromise: Promise<void> | null = null;
+  private inFlightStart: { pid: string; accountHash: string; promise: Promise<StartResult> } | null = null;
+  private wipingPromise: Promise<void> | null = null;
   private generation = 0;
 
   get isOpen(): boolean {
@@ -247,34 +250,65 @@ class LocalDbClient implements EmotionBookDbClient {
     });
   }
 
-  async start(
+  start(
     pid: string,
     accountHash: string,
     appVersion: string = getDefaultAppVersion()
   ): Promise<StartResult> {
     this.lastStartArgs = { pid, accountHash, appVersion };
 
-    if (this.worker) {
-      await this.shutdown('manual');
+    if (
+      this.inFlightStart &&
+      this.inFlightStart.pid === pid &&
+      this.inFlightStart.accountHash === accountHash
+    ) {
+      return this.inFlightStart.promise;
     }
 
-    this.spawnWorker();
-    try {
-      const result = await this.sendRaw<StartResult>({
-        kind: 'start',
-        pid,
-        accountHash,
-        appVersion,
+    const prevInFlight = this.inFlightStart;
+    const startPromise = (async (): Promise<StartResult> => {
+      if (prevInFlight) {
+        await prevInFlight.promise.catch(() => {
+          // Wait for prior start attempt to settle before starting a different store.
+        });
+      }
+
+      if (this.worker) {
+        await this.shutdown('manual');
+      }
+
+      this.spawnWorker();
+      try {
+        const result = await this.sendRaw<StartResult>({
+          kind: 'start',
+          pid,
+          accountHash,
+          appVersion,
+        });
+        this.currentPid = pid;
+        this.startedState = true;
+        this.openState = false;
+        this.openOwnershipChannel(pid);
+        return result;
+      } catch (err) {
+        this.terminateWorkerNow('start-failed');
+        throw err;
+      }
+    })();
+
+    const entry = { pid, accountHash, promise: startPromise };
+    this.inFlightStart = entry;
+    startPromise
+      .finally(() => {
+        if (this.inFlightStart === entry) {
+          this.inFlightStart = null;
+        }
+      })
+      .catch(() => {
+        // Errors are surfaced to callers awaiting startPromise.
       });
-      this.currentPid = pid;
-      this.startedState = true;
-      this.openState = false;
-      this.openOwnershipChannel(pid);
-      return result;
-    } catch (err) {
-      this.terminateWorkerNow('start-failed');
-      throw err;
-    }
+
+    return startPromise;
   }
 
   async open(key: Uint8Array): Promise<OpenResult> {
@@ -318,11 +352,20 @@ class LocalDbClient implements EmotionBookDbClient {
     }
 
     if (request.kind === 'wipe') {
-      try {
-        return await this.sendRaw<DbResultMap[K]>(request);
-      } finally {
+      const wipePromise = this.sendRaw<DbResultMap[K]>(request).finally(() => {
         this.terminateWorkerNow('wipe');
-      }
+      });
+      const tracked = wipePromise.then(
+        () => undefined,
+        () => undefined
+      );
+      this.wipingPromise = tracked;
+      tracked.finally(() => {
+        if (this.wipingPromise === tracked) {
+          this.wipingPromise = null;
+        }
+      });
+      return await wipePromise;
     }
 
     const result = await this.sendRaw<DbResultMap[K]>(request);
@@ -348,24 +391,48 @@ class LocalDbClient implements EmotionBookDbClient {
       return this.shutdownPromise;
     }
 
-    const closeAttempt = this.sendRaw<void>({ kind: 'close' }).catch(() => {
-      // Ignore close failures; worker is terminated immediately afterward.
-    });
-
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
-    });
-
-    this.shutdownPromise = Promise.race([closeAttempt, timeout]).finally(() => {
-      if (timer !== null) {
-        clearTimeout(timer);
+    const activeWipe = reason !== 'wipe' ? this.wipingPromise : null;
+    const shutdownTask = (async () => {
+      if (activeWipe) {
+        let wipeTimer: ReturnType<typeof setTimeout> | null = null;
+        const wipeTimeout = new Promise<void>((resolve) => {
+          wipeTimer = setTimeout(resolve, WIPE_WAIT_TIMEOUT_MS);
+        });
+        try {
+          await Promise.race([activeWipe, wipeTimeout]);
+        } finally {
+          if (wipeTimer !== null) {
+            clearTimeout(wipeTimer);
+          }
+        }
+        if (!this.worker) {
+          return;
+        }
       }
-      this.terminateWorkerNow(reason);
+
+      const closeAttempt = this.sendRaw<void>({ kind: 'close' }).catch(() => {
+        // Ignore close failures; worker is terminated immediately afterward.
+      });
+
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
+      });
+
+      try {
+        await Promise.race([closeAttempt, timeout]);
+      } finally {
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
+        this.terminateWorkerNow(reason);
+      }
+    })().finally(() => {
       this.shutdownPromise = null;
     });
 
-    return this.shutdownPromise;
+    this.shutdownPromise = shutdownTask;
+    return shutdownTask;
   }
 
   async requestTakeover(

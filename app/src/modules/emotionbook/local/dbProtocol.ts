@@ -9,6 +9,8 @@ export type DbErrorCode =
   | 'WRONG_KEY'
   | 'QUOTA'
   | 'NOT_OPEN'
+  | 'STORE_CORRUPT'
+  | 'DATA_CLEARED'
   | 'INTERNAL';
 
 export type KvKey = 'next_seq' | 'last_sync_at' | 'last_sync_error' | 'bootstrap_state';

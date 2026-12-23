@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptData, generateAgeIdentity, type AgeIdentity } from '../../../lib/crypto';
+import { UnauthorizedError } from '../../../lib/storage';
 import { installMockBrowserEnv, type MockWindowEnv } from '../../../test/browserEnv';
 import { FakeDriveGateway } from '../../../test/fakeDriveGateway';
 import { createInMemoryDbClient, openMemoryDb } from '../../../test/sqlite3mcNode';
@@ -7,6 +8,7 @@ import { serializeMonthFile } from '../data/codec';
 import { getLiveSyncState } from '../sync/liveState';
 import { readStatusBeacon } from '../sync/statusBeacon';
 import { bootstrapLocalStore } from './bootstrap';
+import { DbClientError } from './dbClient';
 
 describe('bootstrapLocalStore (WP-7)', () => {
   let identity: AgeIdentity;
@@ -127,6 +129,7 @@ describe('bootstrapLocalStore (WP-7)', () => {
         lastError: null,
       });
       expect(getLiveSyncState(pid).unsyncedCount).toBe(0);
+      expect(getLiveSyncState(pid).bootstrapComplete).toBe(true);
     } finally {
       db.close();
     }
@@ -142,6 +145,68 @@ describe('bootstrapLocalStore (WP-7)', () => {
       await expect(
         bootstrapLocalStore({ gateway, identity, db: client })
       ).rejects.toThrow('Failed to decrypt or parse 2026-12.age.');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('propagates UnauthorizedError and DbClientError unmodified on download failure (M-04)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      await seedMonth(gateway, '2026-12', 'm1', '2026-12-01T00:00:00.000Z', 1000, 'test');
+
+      gateway.download = async () => {
+        throw new UnauthorizedError();
+      };
+      await expect(
+        bootstrapLocalStore({ gateway, identity, db: client })
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+
+      gateway.download = async () => {
+        throw new DbClientError('QUOTA', 'Full');
+      };
+      await expect(
+        bootstrapLocalStore({ gateway, identity, db: client })
+      ).rejects.toMatchObject({ code: 'QUOTA' });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('deduplicates concurrent bootstrapLocalStore calls and shares progress (H-01)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      await seedMonth(gateway, '2026-12', 'm1', '2026-12-01T00:00:00.000Z', 1000, 'test');
+
+      let releaseList!: () => void;
+      const listGate = new Promise<void>((resolve) => {
+        releaseList = resolve;
+      });
+      const origList = gateway.list.bind(gateway);
+      gateway.list = async () => {
+        await listGate;
+        return origList();
+      };
+
+      const p1Progress: Array<{ done: number; total: number }> = [];
+      const p2Progress: Array<{ done: number; total: number }> = [];
+      const p1 = bootstrapLocalStore({ gateway, identity, db: client, pid: 'pid-b' }, (p) =>
+        p1Progress.push(p)
+      );
+      const p2 = bootstrapLocalStore({ gateway, identity, db: client, pid: 'pid-b' }, (p) =>
+        p2Progress.push(p)
+      );
+
+      releaseList();
+      await Promise.all([p1, p2]);
+      expect(gateway.getStats().listCalls).toBe(1);
+      expect(gateway.getStats().downloadCalls).toBe(1);
+      expect(p1Progress.length).toBeGreaterThan(0);
+      expect(p2Progress).toEqual(p1Progress);
     } finally {
       db.close();
     }

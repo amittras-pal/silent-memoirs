@@ -3,6 +3,7 @@ import {
   decodeSaltBase64Url,
   encodeSaltBase64Url,
   hasLocalStore,
+  inspectLocalStore,
   isLocalStoreSupported,
   isNotFoundError,
   isValidStorePid,
@@ -280,5 +281,35 @@ describe('presence (WP-5)', () => {
         });
       }
     }
+  });
+
+  it('distinguishes corrupt/0-byte meta.json from missing stores (H-04)', async () => {
+    const smChildren = new Map<string, MockEntry>([
+      [
+        'pid-empty',
+        {
+          kind: 'directory',
+          children: new Map([[META_FILE_NAME, { kind: 'file', content: '' }]]),
+        },
+      ],
+      [
+        'pid-badjson',
+        {
+          kind: 'directory',
+          children: new Map([[META_FILE_NAME, { kind: 'file', content: '{broken' }]]),
+        },
+      ],
+    ]);
+
+    installOpfs(new Map([[STORE_ROOT_DIR, { kind: 'directory', children: smChildren }]]));
+
+    expect(await inspectLocalStore('pid-empty')).toEqual({ status: 'corrupt' });
+    expect(await inspectLocalStore('pid-badjson')).toEqual({ status: 'corrupt' });
+    expect(await inspectLocalStore('pid-missing')).toEqual({ status: 'missing' });
+    expect(await hasLocalStore('pid-empty')).toBe(false);
+    expect(await readMeta('pid-badjson')).toBeNull();
+
+    await removeLocalStore('pid-empty');
+    expect(await inspectLocalStore('pid-empty')).toEqual({ status: 'missing' });
   });
 });

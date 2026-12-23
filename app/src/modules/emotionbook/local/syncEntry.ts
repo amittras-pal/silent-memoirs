@@ -29,31 +29,75 @@ async function resolveAccountHash(args: { accountHash?: string; userSub?: string
   return computeAccountHash(args.userSub);
 }
 
-export async function syncEmotionBookNow(
+let inFlightSyncNow: { pid: string; promise: Promise<SyncReport> } | null = null;
+
+async function runSyncEmotionBookNow(
   args: SyncNowArgs,
   onProgress?: (progress: SyncProgress) => void
 ): Promise<SyncReport> {
-  const [{ dbClient }, { openLocalStore }, { createGoogleDriveGateway }, { syncEmotionBook }] =
-    await Promise.all([
-      import('./dbClient'),
-      import('./openLocalStore'),
-      import('../data/driveGateway'),
-      import('./syncEngine'),
-    ]);
+  const [
+    { dbClient, DbClientError },
+    { openLocalStoreOnce },
+    { inspectLocalStore },
+    { readStatusBeacon },
+    { setLiveSyncState },
+    { createGoogleDriveGateway },
+    { syncEmotionBook },
+  ] = await Promise.all([
+    import('./dbClient'),
+    import('./openLocalStore'),
+    import('./presence'),
+    import('../sync/statusBeacon'),
+    import('../sync/liveState'),
+    import('../data/driveGateway'),
+    import('./syncEngine'),
+  ]);
 
   const gateway = createGoogleDriveGateway(args.storage);
 
   if (!(dbClient.isOpen && dbClient.pid === args.pid)) {
+    const inspection = await inspectLocalStore(args.pid);
+    if (inspection.status === 'corrupt') {
+      throw new DbClientError(
+        'STORE_CORRUPT',
+        'The local EmotionBook copy is corrupted and cannot be opened. Open EmotionBook or Settings to remove and set it up again.'
+      );
+    }
+    if (inspection.status === 'missing' && readStatusBeacon(args.pid)?.enrolled === true) {
+      throw new DbClientError(
+        'DATA_CLEARED',
+        'The local EmotionBook copy is no longer available on this device. Open EmotionBook to review and set it up again.'
+      );
+    }
+
     const accountHash = await resolveAccountHash(args);
-    await openLocalStore({
-      pid: args.pid,
-      accountHash,
-      identity: args.identity,
-      client: dbClient,
-    });
+    if (!(dbClient.isOpen && dbClient.pid === args.pid)) {
+      const opened = await openLocalStoreOnce({
+        pid: args.pid,
+        accountHash,
+        identity: args.identity,
+        client: dbClient,
+      });
+      if (opened.created && readStatusBeacon(args.pid)?.enrolled === true) {
+        try {
+          await dbClient.call({ kind: 'wipe' });
+        } catch {
+          await dbClient.shutdown('open-failed');
+        }
+        throw new DbClientError(
+          'DATA_CLEARED',
+          'The local EmotionBook copy is no longer available on this device. Open EmotionBook to review and set it up again.'
+        );
+      }
+    }
   }
 
   const summary = await dbClient.call({ kind: 'getSyncSummary' });
+  setLiveSyncState(args.pid, {
+    open: true,
+    bootstrapComplete: summary.bootstrapState === 'complete',
+    unsyncedCount: summary.unsyncedCount,
+  });
   if (summary.bootstrapState !== 'complete') {
     const { bootstrapLocalStore } = await import('./bootstrap');
     await bootstrapLocalStore({
@@ -76,6 +120,39 @@ export async function syncEmotionBookNow(
     { reason: args.reason },
     onProgress
   );
+}
+
+export function syncEmotionBookNow(
+  args: SyncNowArgs,
+  onProgress?: (progress: SyncProgress) => void
+): Promise<SyncReport> {
+  if (inFlightSyncNow && inFlightSyncNow.pid === args.pid) {
+    return inFlightSyncNow.promise;
+  }
+
+  const prevInFlight = inFlightSyncNow;
+  const promise = (async (): Promise<SyncReport> => {
+    if (prevInFlight) {
+      await prevInFlight.promise.catch(() => {
+        // Wait for prior partition sync to settle before starting another.
+      });
+    }
+    return runSyncEmotionBookNow(args, onProgress);
+  })();
+
+  const entry = { pid: args.pid, promise };
+  inFlightSyncNow = entry;
+  promise
+    .finally(() => {
+      if (inFlightSyncNow === entry) {
+        inFlightSyncNow = null;
+      }
+    })
+    .catch(() => {
+      // Errors are surfaced to callers awaiting promise.
+    });
+
+  return promise;
 }
 
 export async function enrollLocalStoreNow(
