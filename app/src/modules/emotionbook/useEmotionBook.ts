@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useAppContext } from '../../contexts/AppContext';
+import { createInitialEmotionBookState, emotionBookReducer } from './emotionBookState';
 import { DbClientError } from './local/dbClient';
 import { useEmotionBookStore } from './store/useEmotionBookStore';
 import {
@@ -10,60 +11,8 @@ import {
 } from './sync/liveState';
 import type { ThoughtRecord } from './types';
 
-interface State {
-  records: ThoughtRecord[];
-  availableYears: string[];
-  activeYear: string;
-  loading: boolean;
-  viewMode: 'summary' | 'list' | 'calendar';
-  page: number;
-  pageSize: number;
-  calendarMonth: Date;
-  selectedDay: Date | null;
-}
-
-type Action =
-  | { type: 'SET_LOADING'; loading: boolean }
-  | { type: 'SET_YEARS'; years: string[]; activeYear: string }
-  | { type: 'SET_RECORDS'; records: ThoughtRecord[]; year: string }
-  | { type: 'SET_VIEW_MODE'; mode: 'summary' | 'list' | 'calendar' }
-  | { type: 'SET_PAGE'; page: number }
-  | { type: 'SET_PAGE_SIZE'; pageSize: number }
-  | { type: 'SET_CALENDAR_MONTH'; month: Date }
-  | { type: 'SET_SELECTED_DAY'; day: Date | null };
-
-const currentYear = String(new Date().getFullYear());
-
-function addYearSorted(years: string[], year: string): string[] {
-  if (years.includes(year)) return years;
-  return [...years, year].sort((a, b) => Number(b) - Number(a));
-}
-
-function sortNewestFirst(records: ThoughtRecord[]): ThoughtRecord[] {
-  return [...records].sort((a, b) => b.dateTime.getTime() - a.dateTime.getTime());
-}
-
-function reducer(state: State, action: Action): State {
-  switch (action.type) {
-    case 'SET_LOADING':
-      return { ...state, loading: action.loading };
-    case 'SET_YEARS':
-      return { ...state, availableYears: action.years, activeYear: action.activeYear };
-    case 'SET_RECORDS':
-      return { ...state, records: action.records, activeYear: action.year, loading: false, page: 1 };
-    case 'SET_VIEW_MODE':
-      return { ...state, viewMode: action.mode };
-    case 'SET_PAGE':
-      return { ...state, page: action.page };
-    case 'SET_PAGE_SIZE':
-      return { ...state, pageSize: action.pageSize, page: 1 };
-    case 'SET_CALENDAR_MONTH':
-      return { ...state, calendarMonth: action.month, selectedDay: null };
-    case 'SET_SELECTED_DAY':
-      return { ...state, selectedDay: action.day };
-    default:
-      return state;
-  }
+function getCurrentYear(): string {
+  return String(new Date().getFullYear());
 }
 
 export function useEmotionBook() {
@@ -81,23 +30,27 @@ export function useEmotionBook() {
   const liveState = useSyncExternalStore(subscribeLive, getLiveSnapshot, getLiveSnapshot);
   const lastSeenPulledAtRef = useRef(liveState.lastPulledAt);
 
-  const [state, dispatch] = useReducer(reducer, {
-    records: [],
-    availableYears: [],
-    activeYear: currentYear,
-    loading: true,
-    viewMode: 'summary',
-    page: 1,
-    pageSize: 10,
-    calendarMonth: new Date(),
-    selectedDay: null,
-  });
+  const [state, dispatch] = useReducer(
+    emotionBookReducer,
+    undefined,
+    () => createInitialEmotionBookState(getCurrentYear())
+  );
+  const activeYearRef = useRef(state.activeYear);
+  const loadRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    activeYearRef.current = state.activeYear;
+  }, [state.activeYear]);
 
   const handleError = useCallback(
     (err: unknown) => {
       if (err instanceof DbClientError) {
         console.error(`EmotionBook local storage error (${err.code})`);
         notifications.show({ title: 'Storage error', message: err.message, color: 'red' });
+        return;
+      }
+      if (err instanceof RangeError) {
+        notifications.show({ title: 'Invalid record', message: err.message, color: 'red' });
         return;
       }
       handleAuthFailure(err);
@@ -108,11 +61,14 @@ export function useEmotionBook() {
   const loadYear = useCallback(
     async (year: string) => {
       if (!repository) return;
+      const reqId = ++loadRequestIdRef.current;
       dispatch({ type: 'SET_LOADING', loading: true });
       try {
         const records = await repository.loadYear(year);
+        if (reqId !== loadRequestIdRef.current) return;
         dispatch({ type: 'SET_RECORDS', records, year });
       } catch (err) {
+        if (reqId !== loadRequestIdRef.current) return;
         dispatch({ type: 'SET_LOADING', loading: false });
         handleError(err);
       }
@@ -120,31 +76,35 @@ export function useEmotionBook() {
     [repository, handleError]
   );
 
-  // Initial load
+  // Initial load (and reload when switching repositories between Drive and Local mode)
   useEffect(() => {
     if (!repository) return;
     let cancelled = false;
+    const reqId = ++loadRequestIdRef.current;
+    dispatch({ type: 'INIT_START' });
 
     const init = async () => {
       try {
         const years = await repository.listYears();
-        const activeYear = years.length > 0 ? years[0] : currentYear;
-        if (cancelled) return;
+        const activeYear = years.length > 0 ? years[0] : getCurrentYear();
+        if (cancelled || reqId !== loadRequestIdRef.current) return;
         dispatch({ type: 'SET_YEARS', years, activeYear });
 
         const records = await repository.loadYear(activeYear);
-        if (cancelled) return;
+        if (cancelled || reqId !== loadRequestIdRef.current) return;
         dispatch({ type: 'SET_RECORDS', records, year: activeYear });
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && reqId === loadRequestIdRef.current) {
           dispatch({ type: 'SET_LOADING', loading: false });
           handleError(err);
         }
       }
     };
 
-    init();
-    return () => { cancelled = true; };
+    void init();
+    return () => {
+      cancelled = true;
+    };
   }, [repository, handleError]);
 
   // Silently refresh visible year when a sync pulls remote changes in local mode.
@@ -159,16 +119,27 @@ export function useEmotionBook() {
     lastSeenPulledAtRef.current = liveState.lastPulledAt;
 
     let cancelled = false;
+    const reqId = ++loadRequestIdRef.current;
     const refreshAfterPull = async () => {
       try {
         const years = await repository.listYears();
-        if (cancelled) return;
-        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
-        const records = await repository.loadYear(state.activeYear);
-        if (cancelled) return;
-        dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
+        if (cancelled || reqId !== loadRequestIdRef.current) return;
+        const fallbackYear = getCurrentYear();
+        const targetYear =
+          years.length > 0 && !years.includes(activeYearRef.current)
+            ? years[0]
+            : activeYearRef.current;
+        const records = await repository.loadYear(targetYear);
+        if (cancelled || reqId !== loadRequestIdRef.current) return;
+        dispatch({
+          type: 'REFRESH_RECORDS',
+          records,
+          years,
+          requestedYear: targetYear,
+          fallbackYear,
+        });
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && reqId === loadRequestIdRef.current) {
           handleError(err);
         }
       }
@@ -178,51 +149,51 @@ export function useEmotionBook() {
     return () => {
       cancelled = true;
     };
-  }, [repository, liveState.lastPulledAt, state.activeYear, handleError]);
+  }, [repository, liveState.lastPulledAt, handleError]);
 
   const createRecord = useCallback(
     async (data: Omit<ThoughtRecord, 'id'>) => {
       if (!repository) return;
       try {
         const record = await repository.create(data);
-        const year = String(record.dateTime.getFullYear());
-        const years = addYearSorted(state.availableYears, year);
-        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
-
-        if (year === state.activeYear) {
-          dispatch({
-            type: 'SET_RECORDS',
-            records: sortNewestFirst([record, ...state.records]),
-            year,
-          });
-        }
-
+        dispatch({ type: 'UPSERT_RECORD', record });
         notifications.show({ title: 'Saved', message: 'Thought record created.', color: 'green' });
       } catch (err) {
         handleError(err);
       }
     },
-    [repository, state.availableYears, state.activeYear, state.records, handleError]
+    [repository, handleError]
   );
 
   const updateRecord = useCallback(
     async (id: string, data: Omit<ThoughtRecord, 'id'>) => {
       if (!repository) return;
       try {
+        const previousYear = activeYearRef.current;
         const updated = await repository.update(id, data);
         const newYear = String(updated.dateTime.getFullYear());
-        const years = addYearSorted(state.availableYears, newYear);
-        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
+        dispatch({ type: 'UPSERT_RECORD', record: updated });
 
-        const remaining = state.records.filter((r) => r.id !== id);
-        if (newYear === state.activeYear) {
-          dispatch({
-            type: 'SET_RECORDS',
-            records: sortNewestFirst([updated, ...remaining]),
-            year: newYear,
-          });
-        } else {
-          dispatch({ type: 'SET_RECORDS', records: remaining, year: state.activeYear });
+        if (newYear !== previousYear) {
+          const reqId = ++loadRequestIdRef.current;
+          const years = await repository.listYears();
+          if (reqId === loadRequestIdRef.current) {
+            const fallbackYear = getCurrentYear();
+            const targetYear =
+              years.length > 0 && !years.includes(activeYearRef.current)
+                ? years[0]
+                : activeYearRef.current;
+            const records = await repository.loadYear(targetYear);
+            if (reqId === loadRequestIdRef.current) {
+              dispatch({
+                type: 'REFRESH_RECORDS',
+                records,
+                years,
+                requestedYear: targetYear,
+                fallbackYear,
+              });
+            }
+          }
         }
 
         notifications.show({ title: 'Updated', message: 'Thought record updated.', color: 'green' });
@@ -230,7 +201,7 @@ export function useEmotionBook() {
         handleError(err);
       }
     },
-    [repository, state.availableYears, state.activeYear, state.records, handleError]
+    [repository, handleError]
   );
 
   const deleteRecord = useCallback(
@@ -238,17 +209,38 @@ export function useEmotionBook() {
       if (!repository) return;
       try {
         await repository.remove(record);
-        const records = state.records.filter((r) => r.id !== record.id);
-        dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
+        dispatch({ type: 'REMOVE_RECORD', id: record.id });
 
+        const reqId = ++loadRequestIdRef.current;
         const years = await repository.listYears();
-        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
+        if (reqId === loadRequestIdRef.current) {
+          const fallbackYear = getCurrentYear();
+          if (years.length > 0 && !years.includes(activeYearRef.current)) {
+            const nextYear = years[0];
+            const records = await repository.loadYear(nextYear);
+            if (reqId === loadRequestIdRef.current) {
+              dispatch({
+                type: 'REFRESH_RECORDS',
+                records,
+                years,
+                requestedYear: nextYear,
+                fallbackYear,
+              });
+            }
+          } else {
+            dispatch({
+              type: 'SET_YEARS',
+              years,
+              activeYear: years.length === 0 ? fallbackYear : activeYearRef.current,
+            });
+          }
+        }
         notifications.show({ title: 'Deleted', message: 'Thought record deleted.', color: 'orange' });
       } catch (err) {
         handleError(err);
       }
     },
-    [repository, state.activeYear, state.records, handleError]
+    [repository, handleError]
   );
 
   const exportRecords = useCallback(async () => {
@@ -293,15 +285,28 @@ export function useEmotionBook() {
           color: 'green',
         });
 
+        const reqId = ++loadRequestIdRef.current;
         const years = await repository.listYears();
-        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
-        const records = await repository.loadYear(state.activeYear);
-        dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
+        if (reqId !== loadRequestIdRef.current) return;
+        const fallbackYear = getCurrentYear();
+        const targetYear =
+          years.length > 0 && !years.includes(activeYearRef.current)
+            ? years[0]
+            : activeYearRef.current;
+        const records = await repository.loadYear(targetYear);
+        if (reqId !== loadRequestIdRef.current) return;
+        dispatch({
+          type: 'REFRESH_RECORDS',
+          records,
+          years,
+          requestedYear: targetYear,
+          fallbackYear,
+        });
       } catch (err) {
         handleError(err);
       }
     },
-    [repository, state.activeYear, handleError]
+    [repository, handleError]
   );
 
   // Computed values
