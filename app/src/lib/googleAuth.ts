@@ -7,13 +7,21 @@ export const GOOGLE_TOKEN_ISSUED_EVENT = 'google-token-issued';
 export const GOOGLE_PROFILE_UPDATED_EVENT = 'google-profile-updated';
 
 interface GoogleUserInfoResponse {
+  sub?: unknown;
   name?: unknown;
   picture?: unknown;
 }
 
 export interface GoogleUserProfile {
+  sub: string | null;
   name: string;
   picture: string | null;
+}
+
+function normalizeSub(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
 }
 
 function normalizeName(value: unknown): string {
@@ -32,6 +40,7 @@ function parseGoogleUserProfile(value: unknown): GoogleUserProfile | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
   return {
+    sub: normalizeSub(record.sub),
     name: normalizeName(record.name),
     picture: normalizePicture(record.picture),
   };
@@ -55,6 +64,7 @@ export async function fetchGoogleUserProfile(accessToken: string): Promise<Googl
 
   const data = (await res.json()) as GoogleUserInfoResponse;
   return {
+    sub: normalizeSub(data.sub),
     name: normalizeName(data.name),
     picture: normalizePicture(data.picture),
   };

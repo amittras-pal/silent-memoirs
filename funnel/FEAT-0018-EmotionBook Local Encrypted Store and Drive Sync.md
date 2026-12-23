@@ -729,7 +729,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 |---|---|---|---|---|
 | WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | Done (desktop complete; live device & Pages preview deferred) |
 | WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Done (Linux CI pending first push) |
-| WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Not started |
+| WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Not started |
 | WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Not started |
 | WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Not started |
@@ -872,9 +872,16 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
    - Add `devicePartitionId: string | null` to the context, computed once `vaultManager.identity` and `userProfile.sub` are known. If `sub` is missing after unlock, re-fetch the profile once with the current token and cache it.
 
 **Done when**
-- [ ] Unit tests (mocked `fetch`) cover paging, ID seeding, the upload `fields` parameter and result, and `trashFile`.
-- [ ] Journal smoke test passes: save an entry with an image, open the viewer, last-entry panel, PDF export, rebuild manifest.
-- [ ] A fresh login caches the profile with `sub`; an old cache without `sub` gets filled in after unlock.
+- [ ] Unit tests (mocked `fetch`) cover paging, ID seeding, the upload `fields` parameter and result, and `trashFile`. *(Deferred to WP10 per owner, 2026-12-23.)*
+- [ ] Journal smoke test passes: save an entry with an image, open the viewer, last-entry panel, PDF export, rebuild manifest. *(Manual check pending.)*
+- [ ] A fresh login caches the profile with `sub`; an old cache without `sub` gets filled in after unlock. *(Implemented; manual check pending.)*
+
+**Notes (2026-12-23)**
+- `devicePartition.ts` implements its own 3-line Web Crypto `sha256Hex` helper instead of importing `bufferToHex` from `src/lib/crypto.ts`, avoiding a top-level `@kanru/rage-wasm` import so WP10 Node/Vitest tests stay clean.
+- `downloadFileById` and `trashFile` were added on `GoogleDriveStorage` (not `StorageProvider`), matching the WP2 interface scope; `StorageProvider.uploadFile` now returns `Promise<UploadResult>`.
+- `GoogleDriveStorage.listDirectoryItems` parses Drive's string/number `size` into `number | null`, guards `nextPageToken` paging, and seeds `pathCache` for returned items (including folders).
+- `AppContext.tsx` keys `partitionState` by `${userSub}|${vaultPublicKey}` so `devicePartitionId` clears synchronously on lock/logout without calling `setState` synchronously inside `useEffect`; the post-unlock profile backfill resets its attempt ref if cleaned up before settling (StrictMode-safe).
+- `npm run build` (`tsc -b && vite build`) exited 0. ESLint on the 5 touched files reported only the 2 pre-existing errors (`AppContext.tsx:508` `react-refresh/only-export-components`, `storage.ts:206` `data as any`); no new errors or warnings.
 
 #### WP3 — EmotionBook data core: codec, record preparation, month key, merge
 **Goal:** pure, fully unit-tested logic shared by both repositories, the worker and the sync engine.  

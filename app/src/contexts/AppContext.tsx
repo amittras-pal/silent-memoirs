@@ -7,7 +7,11 @@ import { IDLE_EXPORT_STATE, type ExportJobState } from '../lib/export/exportType
 
 import { clearCachedGoogleToken } from '../components/AuthWall';
 import { useSessionManager } from '../components/SessionManager';
+import { APP_LOGOUT_EVENT, emitAppEvent, VAULT_LOCKED_EVENT } from '../lib/appEvents';
+import { computePartitionId } from '../lib/devicePartition';
 import {
+  cacheGoogleUserProfile,
+  fetchGoogleUserProfile,
   GOOGLE_PROFILE_UPDATED_EVENT,
   loadCachedGoogleUserProfile,
   type GoogleUserProfile,
@@ -32,6 +36,7 @@ interface AppContextType {
   setUserProfile: (profile: GoogleUserProfile | null) => void;
   vaultManager: VaultManager | null;
   setVaultManager: (v: VaultManager | null) => void;
+  devicePartitionId: string | null;
   syncEngine: SyncEngine | null;
   currentSessionAuthMethod: SessionAuthMethod | null;
   setSessionAuthContext: (method: SessionAuthMethod | null) => void;
@@ -96,8 +101,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [triggerRefresh]);
 
   const [vaultManager, setVaultManager] = useState<VaultManager | null>(null);
+  const [partitionState, setPartitionState] = useState<{ key: string; id: string } | null>(null);
   const [syncEngine, setSyncEngine] = useState<SyncEngine | null>(null);
   const [currentSessionAuthMethod, setCurrentSessionAuthMethod] = useState<SessionAuthMethod | null>(null);
+
+  const vaultPublicKey = vaultManager?.identity?.publicKey ?? null;
+  const userSub = userProfile?.sub ?? null;
+  const partitionKey = vaultPublicKey && userSub ? `${userSub}|${vaultPublicKey}` : null;
+  const devicePartitionId = partitionKey && partitionState?.key === partitionKey ? partitionState.id : null;
+  const profileBackfillAttemptedRef = useRef(false);
 
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -149,6 +161,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     _setStorage(null);
     setUserProfile(null);
     setVaultManager(null);
+    setPartitionState(null);
     setSyncEngine(null);
     syncEngineIdentityRef.current = null;
     setIsDirty(false);
@@ -168,6 +181,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [clearSessionAuthContext, closeInactivityModal]);
 
   const handleLogout = useCallback(() => {
+    emitAppEvent(APP_LOGOUT_EVENT);
     clearMediaImageCache();
     clearMediaUploadPathCursor();
     void clearAllStagedMedia().catch((error) => console.error('Failed to clear staged media on logout', error));
@@ -196,16 +210,78 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const performVaultLock = useCallback(() => {
+    emitAppEvent(VAULT_LOCKED_EVENT);
     clearMediaImageCache();
     clearMediaUploadPathCursor();
     void clearAllStagedMedia().catch((error) => console.error('Failed to clear staged media on vault lock', error));
     setVaultManager(null);
+    setPartitionState(null);
     setSyncEngine(null);
     syncEngineIdentityRef.current = null;
     clearSessionAuthContext();
     closeInactivityModal();
     navigate(ROUTES.unlock, { replace: true });
   }, [clearSessionAuthContext, closeInactivityModal, navigate]);
+
+  // Backfill Google profile once after unlock when cached profile is missing `sub`
+  useEffect(() => {
+    if (!vaultPublicKey) {
+      profileBackfillAttemptedRef.current = false;
+      return;
+    }
+    if (userSub || profileBackfillAttemptedRef.current) return;
+
+    const token = localStorage.getItem('google_access_token');
+    if (!token) return;
+
+    profileBackfillAttemptedRef.current = true;
+    let cancelled = false;
+    let settled = false;
+
+    fetchGoogleUserProfile(token)
+      .then((profile) => {
+        settled = true;
+        if (!cancelled && profile) {
+          cacheGoogleUserProfile(profile);
+        }
+      })
+      .catch((error) => {
+        settled = true;
+        if (!cancelled) {
+          console.warn('Unable to backfill Google user profile after unlock.', error);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (!settled) {
+        profileBackfillAttemptedRef.current = false;
+      }
+    };
+  }, [vaultPublicKey, userSub]);
+
+  // Compute per-account, per-vault device partition ID
+  useEffect(() => {
+    if (!vaultPublicKey || !userSub || !partitionKey) return;
+
+    let cancelled = false;
+    computePartitionId(userSub, vaultPublicKey)
+      .then((id) => {
+        if (!cancelled) {
+          setPartitionState({ key: partitionKey, id });
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to compute device partition ID', error);
+        if (!cancelled) {
+          setPartitionState(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [partitionKey, userSub, vaultPublicKey]);
 
   useEffect(() => {
     handleAuthFailureRef.current = handleAuthFailure;
@@ -356,6 +432,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     storage, setStorage,
     userProfile, setUserProfile,
     vaultManager, setVaultManager,
+    devicePartitionId,
     syncEngine,
     currentSessionAuthMethod,
     setSessionAuthContext,

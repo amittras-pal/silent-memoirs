@@ -7,14 +7,37 @@ export interface JournalEntry {
 }
 
 export interface StorageDirectoryItem {
+  id: string;
   path: string;
   name: string;
   isFolder: boolean;
   updatedAt: string;
+  md5Checksum?: string | null;
+  size?: number | null;
+}
+
+export interface UploadResult {
+  id: string;
+  md5Checksum: string | null;
+  modifiedTime: string;
+}
+
+interface DriveFileMetadata {
+  id: string;
+  name: string;
+  mimeType?: string;
+  modifiedTime?: string;
+  md5Checksum?: string | null;
+  size?: string | number | null;
+}
+
+interface DriveListResponse {
+  nextPageToken?: unknown;
+  files?: DriveFileMetadata[];
 }
 
 export interface StorageProvider {
-  uploadFile(path: string, data: Blob | Uint8Array, mimeType?: string): Promise<void>;
+  uploadFile(path: string, data: Blob | Uint8Array, mimeType?: string): Promise<UploadResult>;
   downloadFile(path: string): Promise<Uint8Array | null>;
   listDirectoryItems(pathPrefix: string): Promise<StorageDirectoryItem[]>;
   listFiles(pathPrefix: string): Promise<string[]>;
@@ -167,7 +190,7 @@ export class GoogleDriveStorage implements StorageProvider {
     return currentParentId;
   }
 
-  async uploadFile(path: string, data: Blob | Uint8Array, mimeType = 'application/octet-stream'): Promise<void> {
+  async uploadFile(path: string, data: Blob | Uint8Array, mimeType = 'application/octet-stream'): Promise<UploadResult> {
     const fullPath = this.getFullPath(path);
     const existingId = await this.getFileIdByPath(fullPath);
     const parentId = await this.ensurePathFolders(fullPath);
@@ -183,8 +206,8 @@ export class GoogleDriveStorage implements StorageProvider {
     form.append('file', new Blob([data as any], { type: mimeType }));
 
     const url = existingId 
-      ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart`
-      : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
+      ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart&fields=id,md5Checksum,modifiedTime`
+      : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum,modifiedTime`;
 
     const res = await this.authenticatedFetch(url, {
       method: existingId ? 'PATCH' : 'POST',
@@ -195,15 +218,30 @@ export class GoogleDriveStorage implements StorageProvider {
       if (res.status === 401) throw new UnauthorizedError();
       throw new Error('Upload failed');
     }
-    const responseData = await res.json();
+    const responseData = (await res.json()) as {
+      id: string;
+      md5Checksum?: string | null;
+      modifiedTime?: string;
+    };
     this.pathCache.set(this.normalizeCachePath(fullPath), responseData.id);
+    return {
+      id: responseData.id,
+      md5Checksum: typeof responseData.md5Checksum === 'string' ? responseData.md5Checksum : null,
+      modifiedTime: typeof responseData.modifiedTime === 'string' ? responseData.modifiedTime : new Date().toISOString(),
+    };
   }
 
   async downloadFile(path: string): Promise<Uint8Array | null> {
     const fileId = await this.getFileIdByPath(this.getFullPath(path));
     if (!fileId) return null;
 
-    const res = await this.fetchAPI(`/files/${fileId}?alt=media`);
+    return this.downloadFileById(fileId);
+  }
+
+  async downloadFileById(fileId: string): Promise<Uint8Array | null> {
+    if (!fileId) return null;
+
+    const res = await this.fetchAPI(`/files/${encodeURIComponent(fileId)}?alt=media`);
     if (!res) return null;
     const arrayBuffer = await res.arrayBuffer();
     return new Uint8Array(arrayBuffer);
@@ -215,20 +253,44 @@ export class GoogleDriveStorage implements StorageProvider {
     if (!parentId) return [];
 
     const q = `'${parentId}' in parents and trashed=false`;
-    const res = await this.fetchAPI(`/files?q=${encodeURIComponent(q)}&fields=files(name,mimeType,modifiedTime)`);
-    if (!res) return [];
-    
-    const data = await res.json();
+    const cleanPrefix = pathPrefix.replace(/\/$/, "");
+    const items: StorageDirectoryItem[] = [];
+    let pageToken: string | undefined;
 
-    return (data.files || []).map((f: any): StorageDirectoryItem => {
-      const cleanPrefix = pathPrefix.replace(/\/$/, "");
-      return {
-        path: cleanPrefix ? `${cleanPrefix}/${f.name}` : f.name,
-        name: f.name,
-        isFolder: f.mimeType === 'application/vnd.google-apps.folder',
-        updatedAt: f.modifiedTime || new Date().toISOString(),
-      };
-    });
+    do {
+      const pageTokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+      const res = await this.fetchAPI(
+        `/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name,mimeType,modifiedTime,md5Checksum,size)&pageSize=1000${pageTokenParam}`
+      );
+      if (!res) break;
+
+      const data = (await res.json()) as DriveListResponse;
+      for (const f of data.files || []) {
+        if (f.id) {
+          this.pathCache.set(this.normalizeCachePath(`${fullPrefix}/${f.name}`), f.id);
+        }
+        const parsedSize = typeof f.size === 'string' && f.size.trim() !== ''
+          ? Number(f.size)
+          : typeof f.size === 'number'
+            ? f.size
+            : null;
+        items.push({
+          id: f.id,
+          path: cleanPrefix ? `${cleanPrefix}/${f.name}` : f.name,
+          name: f.name,
+          isFolder: f.mimeType === 'application/vnd.google-apps.folder',
+          updatedAt: f.modifiedTime || new Date().toISOString(),
+          md5Checksum: typeof f.md5Checksum === 'string' ? f.md5Checksum : null,
+          size: parsedSize !== null && Number.isFinite(parsedSize) ? parsedSize : null,
+        });
+      }
+
+      pageToken = typeof data.nextPageToken === 'string' && data.nextPageToken
+        ? data.nextPageToken
+        : undefined;
+    } while (pageToken);
+
+    return items;
   }
 
   async listFiles(pathPrefix: string): Promise<string[]> {
@@ -242,6 +304,21 @@ export class GoogleDriveStorage implements StorageProvider {
     if (!fileId) return;
 
     await this.fetchAPI(`/files/${fileId}`, { method: 'DELETE' });
+    this.pathCache.delete(this.normalizeCachePath(fullPath));
+  }
+
+  async trashFile(path: string): Promise<void> {
+    const fullPath = this.getFullPath(path);
+    const fileId = await this.getFileIdByPath(fullPath);
+    if (!fileId) return;
+
+    await this.fetchAPI(`/files/${encodeURIComponent(fileId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ trashed: true }),
+    });
     this.pathCache.delete(this.normalizeCachePath(fullPath));
   }
 }
