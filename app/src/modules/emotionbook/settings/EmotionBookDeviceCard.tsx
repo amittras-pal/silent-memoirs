@@ -21,13 +21,20 @@ import {
   IconRefresh,
   IconTrash,
 } from '@tabler/icons-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../../components/SessionManager';
 import { useAppContext } from '../../../contexts/AppContext';
 import { computeAccountHash } from '../../../lib/devicePartition';
+import { UnauthorizedError } from '../../../lib/storage';
 import { RemoveLocalStoreModal } from '../components/RemoveLocalStoreModal';
+import { DbClientError } from '../local/dbClient';
 import { EB_LOCAL_STORE_ENABLED, SQLITE3MC_VERSION } from '../local/engine-pin';
-import { isLocalStoreSupported, listStores, removeLocalStore } from '../local/presence';
+import {
+  inspectLocalStore,
+  isLocalStoreSupported,
+  listStores,
+  removeLocalStore,
+} from '../local/presence';
 import {
   cancelEnrollmentNow,
   enrollLocalStoreNow,
@@ -39,7 +46,9 @@ import {
   formatRelativeTime,
   getSafeSyncErrorMessage,
   isLockedByOtherTabError,
+  SESSION_EXPIRED_MESSAGE,
 } from '../sync/format';
+import { clearLiveSyncState } from '../sync/liveState';
 import { clearPrefs, writePrefs, type ReminderDays } from '../sync/prefs';
 import { clearStatusBeacon } from '../sync/statusBeacon';
 import type { BootstrapProgress } from '../sync/types';
@@ -52,7 +61,8 @@ interface StorageInfo {
 }
 
 export function EmotionBookDeviceCard() {
-  const { storage, vaultManager, userProfile, devicePartitionId } = useAppContext();
+  const { storage, vaultManager, userProfile, devicePartitionId, handleAuthFailure } =
+    useAppContext();
   const { triggerRefresh } = useSessionManager();
   const status = useEmotionBookSyncStatus(devicePartitionId);
   const supported = isLocalStoreSupported();
@@ -62,13 +72,23 @@ export function EmotionBookDeviceCard() {
   const [enrolling, setEnrolling] = useState(false);
   const [enrollProgress, setEnrollProgress] = useState<BootstrapProgress | null>(null);
   const [enrollError, setEnrollError] = useState<string | null>(null);
+  const [corruptStore, setCorruptStore] = useState(false);
   const [persistDenied, setPersistDenied] = useState(false);
   const [removeModalOpen, setRemoveModalOpen] = useState(false);
+  const [removeModalMode, setRemoveModalMode] = useState<'remove' | 'reset'>('remove');
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [oldStoresModalOpen, setOldStoresModalOpen] = useState(false);
   const [removingOldStores, setRemovingOldStores] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const userSub = userProfile?.sub ?? null;
 
@@ -94,22 +114,32 @@ export function EmotionBookDeviceCard() {
           // Ignore estimate failures.
         }
       }
-      setStorageInfo({ persisted, usage, quota });
+      if (mountedRef.current) {
+        setStorageInfo({ persisted, usage, quota });
+      }
     }
 
     if (supported && userSub && devicePartitionId) {
       try {
-        const accountHash = await computeAccountHash(userSub);
-        const stores = await listStores();
+        const [accountHash, stores, inspection] = await Promise.all([
+          computeAccountHash(userSub),
+          listStores(),
+          inspectLocalStore(devicePartitionId),
+        ]);
+        if (!mountedRef.current) return;
         const others = stores
           .filter((store) => store.accountHash === accountHash && store.pid !== devicePartitionId)
           .map((store) => store.pid);
         setOldStorePids(others);
+        setCorruptStore(inspection.status === 'corrupt');
       } catch {
-        setOldStorePids([]);
+        if (mountedRef.current) {
+          setOldStorePids([]);
+        }
       }
-    } else {
+    } else if (mountedRef.current) {
       setOldStorePids([]);
+      setCorruptStore(false);
     }
   }, [supported, userSub, devicePartitionId]);
 
@@ -151,8 +181,14 @@ export function EmotionBookDeviceCard() {
           userSub,
           ensureFreshToken,
         },
-        (progress) => setEnrollProgress(progress)
+        (progress) => {
+          if (mountedRef.current) {
+            setEnrollProgress(progress);
+          }
+        }
       );
+      if (!mountedRef.current) return;
+      setCorruptStore(false);
       setPersistDenied(!result.persisted);
       setEnrolling(false);
       setEnrollProgress(null);
@@ -163,7 +199,24 @@ export function EmotionBookDeviceCard() {
       });
       await refreshDeviceInfo();
     } catch (err) {
+      if (!mountedRef.current) return;
       setEnrolling(false);
+      if (err instanceof UnauthorizedError) {
+        setEnrollProgress(null);
+        notifications.show({
+          title: 'Session expired',
+          message: SESSION_EXPIRED_MESSAGE,
+          color: 'red',
+        });
+        handleAuthFailure(err);
+        return;
+      }
+      if (err instanceof DbClientError && err.code === 'STORE_CORRUPT') {
+        setEnrollProgress(null);
+        setEnrollError(null);
+        setCorruptStore(true);
+        return;
+      }
       if (isLockedByOtherTabError(err)) {
         setEnrollError(
           'EmotionBook is open in another tab. It can only be used in one tab at a time.'
@@ -214,6 +267,15 @@ export function EmotionBookDeviceCard() {
       });
       await refreshDeviceInfo();
     } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        notifications.show({
+          title: 'Session expired',
+          message: SESSION_EXPIRED_MESSAGE,
+          color: 'red',
+        });
+        handleAuthFailure(err);
+        return;
+      }
       if (isLockedByOtherTabError(err)) {
         notifications.show({
           title: 'EmotionBook is open elsewhere',
@@ -235,10 +297,18 @@ export function EmotionBookDeviceCard() {
     if (!devicePartitionId) return;
     setRemoving(true);
     setRemoveError(null);
+    const shouldReEnroll = removeModalMode === 'reset';
     try {
       await removeLocalStoreNow(devicePartitionId);
+      if (!mountedRef.current) return;
+      setCorruptStore(false);
+      setEnrollError(null);
       setRemoveModalOpen(false);
       setPersistDenied(false);
+      if (shouldReEnroll) {
+        await handleEnable();
+        return;
+      }
       notifications.show({
         title: 'Removed',
         message: 'EmotionBook local copy removed from this device.',
@@ -246,13 +316,16 @@ export function EmotionBookDeviceCard() {
       });
       await refreshDeviceInfo();
     } catch (err) {
+      if (!mountedRef.current) return;
       setRemoveError(
         isLockedByOtherTabError(err)
-          ? 'EmotionBook is open in another tab. Close it or take over before removing local data.'
+          ? 'EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data.'
           : getSafeSyncErrorMessage(err, 'Failed to remove local EmotionBook data.')
       );
     } finally {
-      setRemoving(false);
+      if (mountedRef.current) {
+        setRemoving(false);
+      }
     }
   };
 
@@ -260,29 +333,48 @@ export function EmotionBookDeviceCard() {
     setRemovingOldStores(true);
     try {
       const remaining: string[] = [];
+      let inUseCount = 0;
+      let failedCount = 0;
+
       for (const oldPid of oldStorePids) {
-        let removed = false;
-        if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
-          await navigator.locks.request(`sm-eb-db-${oldPid}`, { ifAvailable: true }, async (lock) => {
-            if (!lock) return;
+        try {
+          let removed = false;
+          if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
+            await navigator.locks.request(`sm-eb-db-${oldPid}`, { ifAvailable: true }, async (lock) => {
+              if (!lock) return;
+              await removeLocalStore(oldPid);
+              clearStatusBeacon(oldPid);
+              clearPrefs(oldPid);
+              clearLiveSyncState(oldPid);
+              removed = true;
+            });
+          } else {
             await removeLocalStore(oldPid);
             clearStatusBeacon(oldPid);
             clearPrefs(oldPid);
+            clearLiveSyncState(oldPid);
             removed = true;
-          });
-        } else {
-          await removeLocalStore(oldPid);
-          clearStatusBeacon(oldPid);
-          clearPrefs(oldPid);
-          removed = true;
-        }
-        if (!removed) {
+          }
+          if (!removed) {
+            inUseCount++;
+            remaining.push(oldPid);
+          }
+        } catch {
+          failedCount++;
           remaining.push(oldPid);
         }
       }
+
+      if (!mountedRef.current) return;
       setOldStorePids(remaining);
       setOldStoresModalOpen(false);
-      if (remaining.length > 0) {
+      if (failedCount > 0) {
+        notifications.show({
+          title: 'Failed to remove some old stores',
+          message: `Could not remove ${failedCount} old store(s)${inUseCount > 0 ? ` (${inUseCount} also in use)` : ''}. Try again later.`,
+          color: 'red',
+        });
+      } else if (inUseCount > 0) {
         notifications.show({
           title: 'Some stores in use',
           message: 'Close other tabs using old stores and try again.',
@@ -297,7 +389,9 @@ export function EmotionBookDeviceCard() {
       }
       await refreshDeviceInfo();
     } finally {
-      setRemovingOldStores(false);
+      if (mountedRef.current) {
+        setRemovingOldStores(false);
+      }
     }
   };
 
@@ -356,6 +450,29 @@ export function EmotionBookDeviceCard() {
               radius="xl"
             />
           </Stack>
+        ) : null}
+
+        {corruptStore ? (
+          <Alert color="red" icon={<IconAlertTriangle size={16} />}>
+            <Stack gap="xs">
+              <Text size="sm">
+                The EmotionBook copy on this device is corrupted or incomplete and can&apos;t be opened. Without its encryption metadata, local data on this device can&apos;t be recovered. Your data on Google Drive is unchanged.
+              </Text>
+              <Group gap="xs">
+                <Button
+                  size="xs"
+                  color="red"
+                  onClick={() => {
+                    setRemoveError(null);
+                    setRemoveModalMode('reset');
+                    setRemoveModalOpen(true);
+                  }}
+                >
+                  Remove and set up again
+                </Button>
+              </Group>
+            </Stack>
+          </Alert>
         ) : null}
 
         {enrollError ? (
@@ -461,7 +578,7 @@ export function EmotionBookDeviceCard() {
         ) : null}
 
         <Group gap="xs" wrap="wrap" pt={4}>
-          {!status.enrolled && supported && EB_LOCAL_STORE_ENABLED ? (
+          {!status.enrolled && !enrollError && !corruptStore && supported && EB_LOCAL_STORE_ENABLED ? (
             <Button
               size="xs"
               loading={enrolling}
@@ -472,7 +589,7 @@ export function EmotionBookDeviceCard() {
             </Button>
           ) : null}
 
-          {status.enrolled ? (
+          {status.enrolled && !corruptStore ? (
             <>
               <Button
                 size="xs"
@@ -490,6 +607,7 @@ export function EmotionBookDeviceCard() {
                 leftSection={<IconTrash size={14} />}
                 onClick={() => {
                   setRemoveError(null);
+                  setRemoveModalMode('remove');
                   setRemoveModalOpen(true);
                 }}
               >
@@ -546,6 +664,7 @@ export function EmotionBookDeviceCard() {
         unsyncedSince={status.unsyncedSince}
         removing={removing}
         error={removeError}
+        mode={removeModalMode}
       />
 
       <Modal
@@ -553,6 +672,9 @@ export function EmotionBookDeviceCard() {
         onClose={removingOldStores ? () => {} : () => setOldStoresModalOpen(false)}
         title="Remove old EmotionBook stores?"
         centered
+        closeOnClickOutside={!removingOldStores}
+        closeOnEscape={!removingOldStores}
+        withCloseButton={!removingOldStores}
       >
         <Stack gap="md">
           <Text size="sm">

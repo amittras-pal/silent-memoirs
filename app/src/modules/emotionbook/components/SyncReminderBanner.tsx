@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Text } from '@mantine/core';
 import { IconAlertTriangle, IconCloudExclamation } from '@tabler/icons-react';
 import { useState } from 'react';
-import { daysSince, formatSinceDate } from '../sync/format';
+import { daysSince, formatPendingUnsyncedBanner, formatSinceDate } from '../sync/format';
 import type { EmotionBookSyncStatus } from '../sync/useEmotionBookSyncStatus';
 
 export interface SyncReminderBannerProps {
@@ -42,10 +42,7 @@ export function SyncReminderBanner({ status, onSync }: SyncReminderBannerProps) 
 
   const sinceLabel =
     status.unsyncedSince !== null ? ` (since ${formatSinceDate(status.unsyncedSince)})` : '';
-  const message =
-    status.unsyncedCount !== null
-      ? `${status.unsyncedCount} thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`
-      : `Thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`;
+  const message = formatPendingUnsyncedBanner(status.unsyncedCount, sinceLabel);
 
   return (
     <Alert

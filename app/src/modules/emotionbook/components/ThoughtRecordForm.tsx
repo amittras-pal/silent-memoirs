@@ -28,9 +28,16 @@ interface Props {
   onClose: () => void;
   onSubmit: (record: Omit<ThoughtRecord, 'id'> | ThoughtRecord) => void;
   editRecord?: ThoughtRecord;
+  submitDisabled?: boolean;
 }
 
-export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Props) {
+export function ThoughtRecordForm({
+  opened,
+  onClose,
+  onSubmit,
+  editRecord,
+  submitDisabled = false,
+}: Props) {
   const taxonomy = useEmotionTaxonomy();
 
   const isEditMode = !!editRecord;
@@ -38,6 +45,7 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
   const [dateTime, setDateTime] = useState<Date>(
     editRecord ? new Date(editRecord.dateTime) : new Date()
   );
+  const [dateError, setDateError] = useState<string | null>(null);
   const [situation, setSituation] = useState(editRecord?.situation ?? '');
   const [automaticThoughts, setAutomaticThoughts] = useState(editRecord?.automaticThoughts ?? '');
   const [selectMode, setSelectMode] = useState<'single' | 'multi'>('multi');
@@ -63,6 +71,7 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
   useEffect(() => {
     if (opened) {
       setDateTime(editRecord ? new Date(editRecord.dateTime) : new Date());
+      setDateError(null);
       setSituation(editRecord?.situation ?? '');
       setAutomaticThoughts(editRecord?.automaticThoughts ?? '');
       setSelections(initialSelections);
@@ -104,9 +113,19 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
     });
   }, []);
 
-  const canSubmit = situation.trim().length > 0 && selections.length > 0;
+  const canSubmit = situation.trim().length > 0 && selections.length > 0 && !submitDisabled;
 
   const handleSubmit = useCallback(() => {
+    if (submitDisabled) return;
+    if (Number.isNaN(dateTime.getTime())) {
+      setDateError('Please select a valid date and time.');
+      return;
+    }
+    if (dateTime.getTime() > Date.now()) {
+      setDateError('Date and time cannot be in the future.');
+      return;
+    }
+    setDateError(null);
     const emotionIntensities: EmotionIntensity[] = selections
       .map((s) => getMostSpecificEmotionId(s))
       .filter((id): id is string => !!id)
@@ -143,7 +162,17 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
     }
 
     onClose();
-  }, [dateTime, situation, automaticThoughts, selections, intensities, editRecord, onSubmit, onClose]);
+  }, [
+    submitDisabled,
+    dateTime,
+    situation,
+    automaticThoughts,
+    selections,
+    intensities,
+    editRecord,
+    onSubmit,
+    onClose,
+  ]);
 
   // Reset form on open
   const handleClose = useCallback(() => {
@@ -153,6 +182,7 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
       setSelections([]);
       setIntensities(new Map());
       setDateTime(new Date());
+      setDateError(null);
     }
     onClose();
   }, [editRecord, onClose]);
@@ -169,7 +199,17 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
         <DateTimePicker
           label="When did this happen?"
           value={dateTime}
-          onChange={(v) => v && setDateTime(new Date(v))}
+          error={dateError}
+          onChange={(v) => {
+            if (!v) return;
+            const next = new Date(v);
+            setDateTime(next);
+            if (!Number.isNaN(next.getTime()) && next.getTime() > Date.now()) {
+              setDateError('Date and time cannot be in the future.');
+            } else {
+              setDateError(null);
+            }
+          }}
           maxDate={new Date()}
         />
 

@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Alert,
+  Box,
   Button,
   Center,
   Group,
@@ -27,6 +28,7 @@ import { useNavigate } from 'react-router-dom';
 import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../components/SessionManager';
 import { useAppContext } from '../../contexts/AppContext';
 import { ROUTES } from '../../lib/routes';
+import { UnauthorizedError } from '../../lib/storage';
 import { CalendarView } from './components/CalendarView';
 import { EnableOnDeviceCard } from './components/EnableOnDeviceCard';
 import { EnrollmentProgress } from './components/EnrollmentProgress';
@@ -46,6 +48,7 @@ import {
   formatSinceDate,
   getSafeSyncErrorMessage,
   isLockedByOtherTabError,
+  SESSION_EXPIRED_MESSAGE,
 } from './sync/format';
 import { writePrefs } from './sync/prefs';
 import { useEmotionBookSyncStatus } from './sync/useEmotionBookSyncStatus';
@@ -64,7 +67,8 @@ function readUnsupportedDismissed(): boolean {
 }
 
 function EmotionBookContent() {
-  const { storage, vaultManager, userProfile, devicePartitionId } = useAppContext();
+  const { storage, vaultManager, userProfile, devicePartitionId, handleAuthFailure } =
+    useAppContext();
   const { triggerRefresh } = useSessionManager();
   const navigate = useNavigate();
   const store = useEmotionBookStore();
@@ -75,9 +79,11 @@ function EmotionBookContent() {
   const [editRecord, setEditRecord] = useState<ThoughtRecord | undefined>(undefined);
   const [unsupportedDismissed, setUnsupportedDismissed] = useState(readUnsupportedDismissed);
   const [removeModalOpen, setRemoveModalOpen] = useState(false);
+  const [removeModalMode, setRemoveModalMode] = useState<'remove' | 'reset'>('remove');
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const writesBlocked = store.mode === 'ready' && syncStatus.syncing;
 
   const handleDismissEnrollPrompt = useCallback(() => {
     if (!devicePartitionId) return;
@@ -124,6 +130,15 @@ function EmotionBookContent() {
         color: 'green',
       });
     } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        notifications.show({
+          title: 'Session expired',
+          message: SESSION_EXPIRED_MESSAGE,
+          color: 'red',
+        });
+        handleAuthFailure(err);
+        return;
+      }
       if (isLockedByOtherTabError(err)) {
         notifications.show({
           title: 'EmotionBook is open elsewhere',
@@ -139,51 +154,71 @@ function EmotionBookContent() {
         color: 'red',
       });
     }
-  }, [storage, vaultManager, userProfile?.sub, devicePartitionId, syncStatus.syncing, triggerRefresh]);
+  }, [
+    storage,
+    vaultManager,
+    userProfile?.sub,
+    devicePartitionId,
+    syncStatus.syncing,
+    triggerRefresh,
+    handleAuthFailure,
+  ]);
 
   const handleConfirmRemove = useCallback(async () => {
     setRemoving(true);
     setRemoveError(null);
+    const shouldReEnroll = removeModalMode === 'reset';
     try {
       await store.removeFromDevice();
       setRemoveModalOpen(false);
-      notifications.show({
-        title: 'Removed',
-        message: 'EmotionBook local copy removed from this device.',
-        color: 'gray',
-      });
+      if (shouldReEnroll) {
+        void store.enroll();
+      } else {
+        notifications.show({
+          title: 'Removed',
+          message: 'EmotionBook local copy removed from this device.',
+          color: 'gray',
+        });
+      }
     } catch (err) {
       setRemoveError(
         isLockedByOtherTabError(err)
-          ? 'EmotionBook is open in another tab. Close it or take over before removing local data.'
+          ? 'EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data.'
           : getSafeSyncErrorMessage(err, 'Failed to remove local EmotionBook data.')
       );
     } finally {
       setRemoving(false);
     }
-  }, [store]);
+  }, [store, removeModalMode]);
 
   const handleNewRecord = useCallback(() => {
+    if (writesBlocked) return;
     setEditRecord(undefined);
     setFormOpened(true);
-  }, []);
+  }, [writesBlocked]);
 
-  const handleEdit = useCallback((record: ThoughtRecord) => {
-    setEditRecord(record);
-    setFormOpened(true);
-  }, []);
+  const handleEdit = useCallback(
+    (record: ThoughtRecord) => {
+      if (writesBlocked) return;
+      setEditRecord(record);
+      setFormOpened(true);
+    },
+    [writesBlocked]
+  );
 
   const handleDelete = useCallback(
     (record: ThoughtRecord) => {
+      if (writesBlocked) return;
       if (window.confirm('Are you sure you want to delete this thought record?')) {
         eb.deleteRecord(record);
       }
     },
-    [eb]
+    [eb, writesBlocked]
   );
 
   const handleFormSubmit = useCallback(
     (data: Omit<ThoughtRecord, 'id'> | ThoughtRecord) => {
+      if (writesBlocked) return;
       if ('id' in data && data.id) {
         const { id, ...rest } = data;
         eb.updateRecord(id, rest);
@@ -191,22 +226,27 @@ function EmotionBookContent() {
         eb.createRecord(data as Omit<ThoughtRecord, 'id'>);
       }
     },
-    [eb]
+    [eb, writesBlocked]
   );
 
   const handleImportClick = useCallback(() => {
+    if (writesBlocked) return;
     fileInputRef.current?.click();
-  }, []);
+  }, [writesBlocked]);
 
   const handleFileSelected = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (writesBlocked) {
+        e.target.value = '';
+        return;
+      }
       const file = e.target.files?.[0];
       if (file) {
         eb.importRecords(file);
         e.target.value = '';
       }
     },
-    [eb]
+    [eb, writesBlocked]
   );
 
   if (store.mode === 'other-tab') {
@@ -219,6 +259,7 @@ function EmotionBookContent() {
   }
 
   if (store.mode === 'error') {
+    const isCorrupt = store.error?.code === 'STORE_CORRUPT';
     return (
       <>
         <StoreErrorNotice
@@ -226,6 +267,7 @@ function EmotionBookContent() {
           onRetry={() => void store.refresh()}
           onRequestRemove={() => {
             setRemoveError(null);
+            setRemoveModalMode(isCorrupt ? 'reset' : 'remove');
             setRemoveModalOpen(true);
           }}
           onCancel={() => navigate(ROUTES.editor)}
@@ -238,6 +280,7 @@ function EmotionBookContent() {
           unsyncedSince={syncStatus.unsyncedSince}
           removing={removing}
           error={removeError}
+          mode={removeModalMode}
         />
       </>
     );
@@ -269,7 +312,8 @@ function EmotionBookContent() {
       : [{ value: String(new Date().getFullYear()), label: String(new Date().getFullYear()) }];
 
   return (
-    <Stack gap="md" p="md" style={{ flex: 1, overflow: 'auto', position: 'relative' }}>
+    <Box style={{ flex: 1, overflow: 'auto', position: 'relative' }}>
+      <Stack gap="md" p="md">
       {store.mode === 'unsupported' && !unsupportedDismissed ? (
         <Alert
           color="blue"
@@ -400,6 +444,7 @@ function EmotionBookContent() {
           onPageSizeChange={eb.setPageSize}
           onEdit={handleEdit}
           onDelete={handleDelete}
+          actionsDisabled={writesBlocked}
         />
       ) : (
         <CalendarView
@@ -411,6 +456,7 @@ function EmotionBookContent() {
           dayRecords={eb.dayRecords}
           onEditRecord={handleEdit}
           onDeleteRecord={handleDelete}
+          actionsDisabled={writesBlocked}
         />
       )}
 
@@ -420,6 +466,7 @@ function EmotionBookContent() {
         onClose={() => setFormOpened(false)}
         onSubmit={handleFormSubmit}
         editRecord={editRecord}
+        submitDisabled={writesBlocked}
       />
 
       {/* Hidden file input for import */}
@@ -444,19 +491,28 @@ function EmotionBookContent() {
           </ActionIcon>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item leftSection={<IconPlus size={16} />} onClick={handleNewRecord}>
+          <Menu.Item
+            leftSection={<IconPlus size={16} />}
+            disabled={writesBlocked}
+            onClick={handleNewRecord}
+          >
             New Record
           </Menu.Item>
           <Menu.Divider />
           <Menu.Item leftSection={<IconDownload size={16} />} onClick={eb.exportRecords}>
             Export All
           </Menu.Item>
-          <Menu.Item leftSection={<IconUpload size={16} />} onClick={handleImportClick}>
+          <Menu.Item
+            leftSection={<IconUpload size={16} />}
+            disabled={writesBlocked}
+            onClick={handleImportClick}
+          >
             Import from EmotionBook
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
-    </Stack>
+      </Stack>
+    </Box>
   );
 }
 

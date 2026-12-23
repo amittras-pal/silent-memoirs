@@ -8,17 +8,20 @@ import {
 import { useCallback } from 'react';
 import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../../components/SessionManager';
 import { useAppContext } from '../../../contexts/AppContext';
+import { UnauthorizedError } from '../../../lib/storage';
 import { syncEmotionBookNow } from '../local/syncEntry';
 import {
   formatRelativeTime,
   formatSinceDate,
   getSafeSyncErrorMessage,
   isLockedByOtherTabError,
+  SESSION_EXPIRED_MESSAGE,
 } from './format';
 import { useEmotionBookSyncStatus } from './useEmotionBookSyncStatus';
 
 export function EmotionBookSyncIndicator() {
-  const { storage, vaultManager, userProfile, devicePartitionId } = useAppContext();
+  const { storage, vaultManager, userProfile, devicePartitionId, handleAuthFailure } =
+    useAppContext();
   const { triggerRefresh } = useSessionManager();
   const status = useEmotionBookSyncStatus(devicePartitionId);
   const userSub = userProfile?.sub ?? null;
@@ -54,6 +57,15 @@ export function EmotionBookSyncIndicator() {
         color: 'green',
       });
     } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        notifications.show({
+          title: 'Session expired',
+          message: SESSION_EXPIRED_MESSAGE,
+          color: 'red',
+        });
+        handleAuthFailure(err);
+        return;
+      }
       if (isLockedByOtherTabError(err)) {
         notifications.show({
           title: 'EmotionBook is open elsewhere',
@@ -69,7 +81,15 @@ export function EmotionBookSyncIndicator() {
         color: 'red',
       });
     }
-  }, [storage, vaultManager, userSub, devicePartitionId, status.syncing, triggerRefresh]);
+  }, [
+    storage,
+    vaultManager,
+    userSub,
+    devicePartitionId,
+    status.syncing,
+    triggerRefresh,
+    handleAuthFailure,
+  ]);
 
   if (!devicePartitionId || !status.enrolled) {
     return null;

@@ -9,8 +9,8 @@ import {
 } from 'react';
 import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../../components/SessionManager';
 import { useAppContext } from '../../../contexts/AppContext';
-import type { AgeIdentity } from '../../../lib/crypto';
 import { computeAccountHash } from '../../../lib/devicePartition';
+import { UnauthorizedError } from '../../../lib/storage';
 import { createGoogleDriveGateway } from '../data/driveGateway';
 import { DriveEmotionBookRepository } from '../data/driveRepository';
 import { LocalEmotionBookRepository } from '../data/localRepository';
@@ -19,9 +19,9 @@ import { bootstrapLocalStore } from '../local/bootstrap';
 import { dbClient, DbClientError } from '../local/dbClient';
 import { cancelEnrollment, enrollLocalStore, removeLocalStoreData } from '../local/enrollment';
 import { deriveDbKey } from '../local/keys';
-import { openLocalStore, type OpenLocalStoreResult } from '../local/openLocalStore';
-import { hasLocalStore, isLocalStoreSupported } from '../local/presence';
-import { setLiveSyncState } from '../sync/liveState';
+import { openLocalStoreOnce } from '../local/openLocalStore';
+import { inspectLocalStore, isLocalStoreSupported } from '../local/presence';
+import { getLiveSyncState, setLiveSyncState } from '../sync/liveState';
 import { clearStatusBeacon, markUnsynced, readStatusBeacon, writeStatusBeacon } from '../sync/statusBeacon';
 import type { BootstrapProgress } from '../sync/types';
 import {
@@ -39,27 +39,10 @@ interface ResolvedStoreState {
   movedAway: boolean;
 }
 
-// Guard against overlapping openLocalStore calls (e.g. React 19 StrictMode remounts).
-let inFlightOpen: { pid: string; promise: Promise<OpenLocalStoreResult> } | null = null;
-
-function openStoreOnce(
-  pid: string,
-  accountHash: string,
-  identity: AgeIdentity
-): Promise<OpenLocalStoreResult> {
-  if (inFlightOpen && inFlightOpen.pid === pid) {
-    return inFlightOpen.promise;
-  }
-  const promise = openLocalStore({ pid, accountHash, identity }).finally(() => {
-    if (inFlightOpen && inFlightOpen.promise === promise) {
-      inFlightOpen = null;
-    }
-  });
-  inFlightOpen = { pid, promise };
-  return promise;
-}
-
 function toStoreError(err: unknown): StoreError {
+  if (err instanceof UnauthorizedError) {
+    return { code: 'INTERNAL', message: 'Google Drive session expired. Please reconnect.' };
+  }
   if (err instanceof DbClientError) {
     return { code: err.code, message: err.message };
   }
@@ -70,7 +53,8 @@ function toStoreError(err: unknown): StoreError {
 }
 
 export function EmotionBookStoreProvider({ children }: { children: ReactNode }) {
-  const { storage, vaultManager, userProfile, devicePartitionId } = useAppContext();
+  const { storage, vaultManager, userProfile, devicePartitionId, handleAuthFailure } =
+    useAppContext();
   const { triggerRefresh } = useSessionManager();
   const identity = vaultManager?.identity ?? null;
   const userSub = userProfile?.sub ?? null;
@@ -83,7 +67,10 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
   const [resolved, setResolved] = useState<ResolvedStoreState>(() => ({
     key: devicePartitionId,
     mode:
-      devicePartitionId && dbClient.isOpen && dbClient.pid === devicePartitionId
+      devicePartitionId &&
+      dbClient.isOpen &&
+      dbClient.pid === devicePartitionId &&
+      getLiveSyncState(devicePartitionId).bootstrapComplete === true
         ? 'ready'
         : 'checking',
     error: null,
@@ -152,10 +139,15 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
     });
   }, [devicePartitionId]);
 
+  const liveBootstrapComplete = devicePartitionId
+    ? getLiveSyncState(devicePartitionId).bootstrapComplete === true
+    : false;
+
   const alreadyOpenForPid =
     Boolean(devicePartitionId) &&
     dbClient.isOpen &&
     dbClient.pid === devicePartitionId &&
+    liveBootstrapComplete &&
     !(resolved.key === devicePartitionId && resolved.movedAway) &&
     !(
       resolved.key === devicePartitionId &&
@@ -164,7 +156,11 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
 
   const syncSummaryToBeacon = useCallback(async (pid: string) => {
     const summary = await dbClient.call({ kind: 'getSyncSummary' });
-    setLiveSyncState(pid, { open: true, unsyncedCount: summary.unsyncedCount });
+    setLiveSyncState(pid, {
+      open: true,
+      bootstrapComplete: summary.bootstrapState === 'complete',
+      unsyncedCount: summary.unsyncedCount,
+    });
     if (!readStatusBeacon(pid) && summary.bootstrapState === 'complete') {
       writeStatusBeacon(pid, {
         enrolled: true,
@@ -176,27 +172,114 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
     return summary;
   }, []);
 
+  const notifyAndRecoverAuth = useCallback(
+    (err: UnauthorizedError) => {
+      notifications.show({
+        title: 'Session expired',
+        message: 'Google Drive session expired. Please reconnect.',
+        color: 'red',
+      });
+      handleAuthFailure(err);
+    },
+    [handleAuthFailure]
+  );
+
   useEffect(() => {
     if (!storage || !gateway || !identity || !isSupported || !devicePartitionId || !userSub) {
-      return;
-    }
-
-    if (dbClient.isOpen && dbClient.pid === devicePartitionId) {
-      void syncSummaryToBeacon(devicePartitionId).catch(() => {
-        // Ignore if worker shuts down during refresh.
-      });
       return;
     }
 
     let cancelled = false;
     const runId = ++runIdRef.current;
 
+    const resumeBootstrapIfNeeded = async () => {
+      const summary = await syncSummaryToBeacon(devicePartitionId);
+      if (cancelled || runId !== runIdRef.current) return false;
+
+      if (summary.bootstrapState !== 'complete') {
+        setEnrollProgress({ done: 0, total: 0 });
+        setResolved({
+          key: devicePartitionId,
+          mode: 'enrolling',
+          error: null,
+          movedAway: false,
+        });
+        try {
+          await bootstrapLocalStore(
+            {
+              gateway,
+              identity,
+              db: dbClient,
+              pid: devicePartitionId,
+              ensureFreshToken,
+            },
+            (progress) => {
+              if (!cancelled && runId === runIdRef.current) {
+                setEnrollProgress(progress);
+              }
+            }
+          );
+        } catch (bootstrapErr) {
+          if (cancelled || runId !== runIdRef.current) return false;
+          if (bootstrapErr instanceof UnauthorizedError) {
+            notifyAndRecoverAuth(bootstrapErr);
+            return false;
+          }
+          setResolved({
+            key: devicePartitionId,
+            mode: 'enroll-failed',
+            error: toStoreError(bootstrapErr),
+            movedAway: false,
+          });
+          return false;
+        }
+        if (cancelled || runId !== runIdRef.current) return false;
+        setEnrollProgress(null);
+      }
+
+      return true;
+    };
+
     const resolve = async () => {
       try {
-        const exists = await hasLocalStore(devicePartitionId);
+        if (dbClient.isOpen && dbClient.pid === devicePartitionId) {
+          if (getLiveSyncState(devicePartitionId).bootstrapComplete !== true) {
+            setResolved({
+              key: devicePartitionId,
+              mode: 'opening',
+              error: null,
+              movedAway: false,
+            });
+          }
+          const ready = await resumeBootstrapIfNeeded();
+          if (!ready || cancelled || runId !== runIdRef.current) return;
+          setResolved({
+            key: devicePartitionId,
+            mode: 'ready',
+            error: null,
+            movedAway: false,
+          });
+          return;
+        }
+
+        const inspection = await inspectLocalStore(devicePartitionId);
         if (cancelled || runId !== runIdRef.current) return;
 
-        if (!exists) {
+        if (inspection.status === 'corrupt') {
+          setResolved({
+            key: devicePartitionId,
+            mode: 'error',
+            error: {
+              code: 'STORE_CORRUPT',
+              message:
+                'The EmotionBook copy on this device is corrupted or incomplete and cannot be opened.',
+            },
+            movedAway: false,
+          });
+          return;
+        }
+
+        if (inspection.status === 'missing') {
           const beacon = readStatusBeacon(devicePartitionId);
           if (beacon?.enrolled) {
             setDataCleared({ unsyncedSince: beacon.unsyncedSince });
@@ -221,48 +304,16 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         const accountHash = await computeAccountHash(userSub);
         if (cancelled || runId !== runIdRef.current) return;
 
-        await openStoreOnce(devicePartitionId, accountHash, identity);
+        await openLocalStoreOnce({
+          pid: devicePartitionId,
+          accountHash,
+          identity,
+          client: dbClient,
+        });
         if (cancelled || runId !== runIdRef.current) return;
 
-        const summary = await syncSummaryToBeacon(devicePartitionId);
-        if (cancelled || runId !== runIdRef.current) return;
-
-        if (summary.bootstrapState !== 'complete') {
-          setEnrollProgress({ done: 0, total: 0 });
-          setResolved({
-            key: devicePartitionId,
-            mode: 'enrolling',
-            error: null,
-            movedAway: false,
-          });
-          try {
-            await bootstrapLocalStore(
-              {
-                gateway,
-                identity,
-                db: dbClient,
-                pid: devicePartitionId,
-                ensureFreshToken,
-              },
-              (progress) => {
-                if (!cancelled && runId === runIdRef.current) {
-                  setEnrollProgress(progress);
-                }
-              }
-            );
-          } catch (bootstrapErr) {
-            if (cancelled || runId !== runIdRef.current) return;
-            setResolved({
-              key: devicePartitionId,
-              mode: 'enroll-failed',
-              error: toStoreError(bootstrapErr),
-              movedAway: false,
-            });
-            return;
-          }
-          if (cancelled || runId !== runIdRef.current) return;
-          setEnrollProgress(null);
-        }
+        const ready = await resumeBootstrapIfNeeded();
+        if (!ready || cancelled || runId !== runIdRef.current) return;
 
         setResolved({
           key: devicePartitionId,
@@ -272,6 +323,11 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         });
       } catch (err) {
         if (cancelled || runId !== runIdRef.current) return;
+
+        if (err instanceof UnauthorizedError) {
+          notifyAndRecoverAuth(err);
+          return;
+        }
 
         if (err instanceof DbClientError && err.code === 'LOCKED_BY_OTHER_TAB') {
           setResolved({
@@ -317,6 +373,7 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
     refreshNonce,
     ensureFreshToken,
     syncSummaryToBeacon,
+    notifyAndRecoverAuth,
   ]);
 
   const takeOver = useCallback(async () => {
@@ -374,6 +431,10 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
           );
         } catch (bootstrapErr) {
           if (!mountedRef.current || runId !== runIdRef.current) return;
+          if (bootstrapErr instanceof UnauthorizedError) {
+            notifyAndRecoverAuth(bootstrapErr);
+            return;
+          }
           setResolved({
             key: devicePartitionId,
             mode: 'enroll-failed',
@@ -422,7 +483,15 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         movedAway: false,
       });
     }
-  }, [devicePartitionId, userSub, identity, gateway, ensureFreshToken, syncSummaryToBeacon]);
+  }, [
+    devicePartitionId,
+    userSub,
+    identity,
+    gateway,
+    ensureFreshToken,
+    syncSummaryToBeacon,
+    notifyAndRecoverAuth,
+  ]);
 
   const refresh = useCallback(async () => {
     setRefreshNonce((n) => n + 1);
@@ -476,6 +545,23 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
     } catch (err) {
       if (!mountedRef.current || runId !== runIdRef.current) return;
 
+      if (err instanceof UnauthorizedError) {
+        setEnrollProgress(null);
+        notifyAndRecoverAuth(err);
+        return;
+      }
+
+      if (err instanceof DbClientError && err.code === 'STORE_CORRUPT') {
+        setEnrollProgress(null);
+        setResolved({
+          key: devicePartitionId,
+          mode: 'error',
+          error: toStoreError(err),
+          movedAway: false,
+        });
+        return;
+      }
+
       if (err instanceof DbClientError && err.code === 'LOCKED_BY_OTHER_TAB') {
         setEnrollProgress(null);
         setResolved({
@@ -505,7 +591,7 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         movedAway: false,
       });
     }
-  }, [devicePartitionId, userSub, identity, gateway, ensureFreshToken]);
+  }, [devicePartitionId, userSub, identity, gateway, ensureFreshToken, notifyAndRecoverAuth]);
 
   const cancelEnroll = useCallback(async () => {
     if (!devicePartitionId) return;

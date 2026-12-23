@@ -1,5 +1,6 @@
 import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { IconAlertTriangle } from '@tabler/icons-react';
+import { formatPendingUnsyncedRemoval, formatSinceDate } from '../sync/format';
 
 export interface RemoveLocalStoreModalProps {
   opened: boolean;
@@ -9,6 +10,7 @@ export interface RemoveLocalStoreModalProps {
   unsyncedSince: number | null;
   removing?: boolean;
   error?: string | null;
+  mode?: 'remove' | 'reset';
 }
 
 export function RemoveLocalStoreModal({
@@ -19,18 +21,25 @@ export function RemoveLocalStoreModal({
   unsyncedSince,
   removing = false,
   error = null,
+  mode = 'remove',
 }: RemoveLocalStoreModalProps) {
+  const isReset = mode === 'reset';
   const hasUnsynced = unsyncedSince !== null || (unsyncedCount !== null && unsyncedCount > 0);
-  const unsyncedText =
-    unsyncedCount !== null
-      ? `${unsyncedCount} changes that aren't on Google Drive will be lost permanently.`
-      : `Changes that aren't on Google Drive will be lost permanently.`;
+  const unsyncedText = isReset
+    ? unsyncedSince !== null
+      ? `Any unsynced local changes on this device (since ${formatSinceDate(unsyncedSince)}) cannot be recovered and will be lost permanently.`
+      : 'Any unsynced local changes on this device cannot be recovered and will be lost permanently.'
+    : formatPendingUnsyncedRemoval(unsyncedCount);
 
   return (
     <Modal
       opened={opened}
       onClose={removing ? () => {} : onClose}
-      title="Remove EmotionBook from this device?"
+      title={
+        isReset
+          ? 'Remove corrupted copy and set up again?'
+          : 'Remove EmotionBook from this device?'
+      }
       centered
       closeOnClickOutside={!removing}
       closeOnEscape={!removing}
@@ -38,10 +47,12 @@ export function RemoveLocalStoreModal({
     >
       <Stack gap="md">
         <Text size="sm">
-          This deletes the encrypted EmotionBook copy on this device. Data already on Google Drive is not affected.
+          {isReset
+            ? 'This deletes the unreadable EmotionBook copy on this device and sets up a fresh copy from Google Drive. Data already on Google Drive is not affected.'
+            : 'This deletes the encrypted EmotionBook copy on this device. Data already on Google Drive is not affected.'}
         </Text>
 
-        {hasUnsynced ? (
+        {isReset || hasUnsynced ? (
           <Alert color="red" icon={<IconAlertTriangle size={16} />}>
             <Text size="sm">{unsyncedText}</Text>
           </Alert>
@@ -58,7 +69,7 @@ export function RemoveLocalStoreModal({
             Cancel
           </Button>
           <Button color="red" loading={removing} onClick={onConfirm}>
-            Remove from this device
+            {isReset ? 'Remove and set up again' : 'Remove from this device'}
           </Button>
         </Group>
       </Stack>

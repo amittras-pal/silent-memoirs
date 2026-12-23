@@ -1,9 +1,11 @@
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
+import { UnauthorizedError } from '../../../lib/storage';
 
 dayjs.extend(relativeTime);
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+export const SESSION_EXPIRED_MESSAGE = 'Google Drive session expired. Please reconnect.';
 
 export function formatRelativeTime(timestamp: number, now: number = Date.now()): string {
   return dayjs(timestamp).from(dayjs(now));
@@ -35,8 +37,37 @@ export function isLockedByOtherTabError(err: unknown): boolean {
 }
 
 export function getSafeSyncErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof UnauthorizedError) {
+    return SESSION_EXPIRED_MESSAGE;
+  }
   if (err instanceof Error && err.message) {
     return err.message;
   }
   return fallback;
+}
+
+export function formatPendingUnsyncedStatus(unsyncedCount: number | null): string {
+  if (unsyncedCount !== null && unsyncedCount > 0) {
+    return unsyncedCount === 1
+      ? '1 change not backed up yet'
+      : `${unsyncedCount} changes not backed up yet`;
+  }
+  return "Pending changes aren't backed up yet";
+}
+
+export function formatPendingUnsyncedBanner(
+  unsyncedCount: number | null,
+  sinceLabel: string
+): string {
+  if (unsyncedCount !== null && unsyncedCount > 0) {
+    return `${unsyncedCount} thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`;
+  }
+  return `Pending thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`;
+}
+
+export function formatPendingUnsyncedRemoval(unsyncedCount: number | null): string {
+  if (unsyncedCount !== null && unsyncedCount > 0) {
+    return `${unsyncedCount} changes that aren't on Google Drive will be lost permanently.`;
+  }
+  return `Pending changes that aren't on Google Drive will be lost permanently.`;
 }

@@ -5,7 +5,7 @@ import {
   IconCloudUpload,
   IconRefresh,
 } from '@tabler/icons-react';
-import { formatRelativeTime } from '../sync/format';
+import { formatPendingUnsyncedStatus, formatRelativeTime } from '../sync/format';
 import type { EmotionBookSyncStatus } from '../sync/useEmotionBookSyncStatus';
 
 export interface SyncStatusBarProps {
@@ -34,12 +34,7 @@ export function SyncStatusBar({ status, onSync }: SyncStatusBarProps) {
     color = 'teal';
     Icon = IconCloudCheck;
   } else {
-    text =
-      status.unsyncedCount !== null
-        ? status.unsyncedCount === 1
-          ? '1 change not backed up yet'
-          : `${status.unsyncedCount} changes not backed up yet`
-        : 'Changes not backed up yet';
+    text = formatPendingUnsyncedStatus(status.unsyncedCount);
     color = status.level === 'critical' ? 'red' : status.level === 'warning' ? 'orange' : 'blue';
     Icon = status.level === 'critical' ? IconCloudExclamation : IconCloudUpload;
   }

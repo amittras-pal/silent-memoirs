@@ -41,6 +41,35 @@ export function StoreErrorNotice({
     };
   }, [code]);
 
+  if (code === 'STORE_CORRUPT') {
+    return (
+      <Center style={{ flex: 1 }} p="md">
+        <Alert
+          color="red"
+          icon={<IconAlertCircle size={18} />}
+          title="Local EmotionBook store is corrupted"
+          maw={480}
+        >
+          <Stack gap="sm">
+            <Text size="sm">
+              The EmotionBook copy on this device is corrupted or incomplete and can&apos;t be opened. Without its encryption metadata, local data on this device can&apos;t be recovered. Your data on Google Drive is unchanged.
+            </Text>
+            <Group gap="xs">
+              <Button size="xs" color="red" onClick={onRequestRemove}>
+                Remove and set up again
+              </Button>
+              {onCancel ? (
+                <Button size="xs" variant="default" onClick={onCancel}>
+                  Cancel
+                </Button>
+              ) : null}
+            </Group>
+          </Stack>
+        </Alert>
+      </Center>
+    );
+  }
+
   if (code === 'WRONG_KEY') {
     return (
       <Center style={{ flex: 1 }} p="md">

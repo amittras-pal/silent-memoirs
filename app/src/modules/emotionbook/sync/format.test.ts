@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { UnauthorizedError } from '../../../lib/storage';
 import {
   daysSince,
   formatBytes,
+  formatPendingUnsyncedBanner,
+  formatPendingUnsyncedRemoval,
+  formatPendingUnsyncedStatus,
   formatRelativeTime,
   formatSinceDate,
   getSafeSyncErrorMessage,
   isLockedByOtherTabError,
+  SESSION_EXPIRED_MESSAGE,
 } from './format';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -33,8 +38,32 @@ describe('sync format helpers (WP-9)', () => {
     expect(isLockedByOtherTabError({ code: 'WRONG_KEY' })).toBe(false);
     expect(isLockedByOtherTabError(null)).toBe(false);
 
+    expect(getSafeSyncErrorMessage(new UnauthorizedError(), 'fallback')).toBe(
+      SESSION_EXPIRED_MESSAGE
+    );
     expect(getSafeSyncErrorMessage(new Error('Network down'), 'fallback')).toBe('Network down');
     expect(getSafeSyncErrorMessage(new Error(''), 'fallback')).toBe('fallback');
     expect(getSafeSyncErrorMessage('raw string', 'fallback')).toBe('fallback');
+  });
+
+  it('avoids displaying "0 changes" when unsyncedCount is 0 or null (M-08)', () => {
+    expect(formatPendingUnsyncedStatus(0)).toBe("Pending changes aren't backed up yet");
+    expect(formatPendingUnsyncedStatus(null)).toBe("Pending changes aren't backed up yet");
+    expect(formatPendingUnsyncedStatus(1)).toBe('1 change not backed up yet');
+    expect(formatPendingUnsyncedStatus(4)).toBe('4 changes not backed up yet');
+
+    expect(formatPendingUnsyncedBanner(0, ' (since Dec 1, 2026)')).toBe(
+      'Pending thought record changes exist only on this device (since Dec 1, 2026). Sync now to back them up.'
+    );
+    expect(formatPendingUnsyncedBanner(3, '')).toBe(
+      '3 thought record changes exist only on this device. Sync now to back them up.'
+    );
+
+    expect(formatPendingUnsyncedRemoval(0)).toBe(
+      "Pending changes that aren't on Google Drive will be lost permanently."
+    );
+    expect(formatPendingUnsyncedRemoval(2)).toBe(
+      "2 changes that aren't on Google Drive will be lost permanently."
+    );
   });
 });
