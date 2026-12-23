@@ -296,4 +296,77 @@ describe('GoogleDriveStorage (WP-2)', () => {
     };
     await expect(failingStorage.downloadFileById('f1')).rejects.toBeInstanceOf(UnauthorizedError);
   });
+
+  it('trashFileById patches directly by ID without files.list and evicts cache only on matching ID (M-06)', async () => {
+    const requests: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        const q = queryOf(url);
+        requests.push({
+          url,
+          method,
+          body: typeof init?.body === 'string' ? init.body : undefined,
+        });
+
+        if (q.includes("name='silent-memoirs'")) {
+          return jsonResponse({ files: [{ id: 'root-id', mimeType: 'application/vnd.google-apps.folder' }] });
+        }
+        if (q.includes("name='emotionbook'")) {
+          return jsonResponse({ files: [{ id: 'eb-id', mimeType: 'application/vnd.google-apps.folder' }] });
+        }
+        if (url.includes('pageSize=1000')) {
+          return jsonResponse({
+            files: [
+              {
+                id: 'current-id',
+                name: '2026-12.age',
+                mimeType: 'application/octet-stream',
+                modifiedTime: '2026-12-20T00:00:00.000Z',
+              },
+            ],
+          });
+        }
+        if (method === 'PATCH') {
+          return jsonResponse({ trashed: true });
+        }
+        if (url.includes('/files/current-id?alt=media')) {
+          return bytesResponse(new Uint8Array([1]));
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      })
+    );
+
+    const storage = new GoogleDriveStorage('tok-1');
+    await storage.listDirectoryItems('emotionbook');
+    requests.length = 0;
+
+    // Trashing a duplicate old ID does not run files.list and preserves cache for 'current-id'.
+    await storage.trashFileById('dup-old-id', 'emotionbook/2026-12.age');
+    expect(requests).toEqual([
+      {
+        url: 'https://www.googleapis.com/drive/v3/files/dup-old-id',
+        method: 'PATCH',
+        body: JSON.stringify({ trashed: true }),
+      },
+    ]);
+
+    requests.length = 0;
+    await storage.downloadFile('emotionbook/2026-12.age');
+    expect(requests).toEqual([
+      {
+        url: 'https://www.googleapis.com/drive/v3/files/current-id?alt=media',
+        method: 'GET',
+        body: undefined,
+      },
+    ]);
+
+    // Trashing the matching ID evicts it from pathCache.
+    await storage.trashFileById('current-id', 'emotionbook/2026-12.age');
+    requests.length = 0;
+    await storage.downloadFile('emotionbook/2026-12.age').catch(() => {});
+    expect(requests.some((r) => r.url.includes('q='))).toBe(true);
+  });
 });

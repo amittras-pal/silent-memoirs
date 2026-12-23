@@ -32,6 +32,7 @@ describe('createGoogleDriveGateway (WP-4)', () => {
         modifiedTime: '2026-12-22T01:00:00.000Z',
       })),
       trashFile: vi.fn(async () => {}),
+      trashFileById: vi.fn(async () => {}),
     } as unknown as GoogleDriveStorage;
 
     const gateway = createGoogleDriveGateway(mockStorage);
@@ -64,6 +65,7 @@ describe('createGoogleDriveGateway (WP-4)', () => {
     });
 
     await gateway.trash(list[0]);
-    expect(mockStorage.trashFile).toHaveBeenCalledWith('emotionbook/2026-12.age');
+    expect(mockStorage.trashFileById).toHaveBeenCalledWith('f-1', 'emotionbook/2026-12.age');
+    expect(mockStorage.trashFile).not.toHaveBeenCalled();
   });
 });

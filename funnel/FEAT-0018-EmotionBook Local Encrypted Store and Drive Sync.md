@@ -492,7 +492,7 @@ PRAGMA user_version = 1;
 }
 ```
 - **Order:** `records` are sorted newest `dateTime` first, as in v1.
-- **Deletion markers:** `deleted` holds markers up to **365 days** old (`TOMBSTONE_RETENTION_DAYS`).
+- **Deletion markers:** `deleted` holds markers up to **365 days** old (`TOMBSTONE_RETENTION_DAYS`). Because Drive-only mode does not migrate or trash legacy `YYYY.age` files, legacy files require at least one local-store migration sync within 365 days so deleted legacy records do not reappear after tombstone expiry.
 - **Empty months:** a month with no records and no markers is moved to trash, not uploaded.
 - **Portability:** `age -d -i key.txt 2026-12.age` prints plain JSON, so the files stay usable with standard tools.
 

@@ -307,9 +307,7 @@ export class GoogleDriveStorage implements StorageProvider {
     this.pathCache.delete(this.normalizeCachePath(fullPath));
   }
 
-  async trashFile(path: string): Promise<void> {
-    const fullPath = this.getFullPath(path);
-    const fileId = await this.getFileIdByPath(fullPath);
+  async trashFileById(fileId: string, path?: string): Promise<void> {
     if (!fileId) return;
 
     await this.fetchAPI(`/files/${encodeURIComponent(fileId)}`, {
@@ -319,6 +317,25 @@ export class GoogleDriveStorage implements StorageProvider {
       },
       body: JSON.stringify({ trashed: true }),
     });
-    this.pathCache.delete(this.normalizeCachePath(fullPath));
+    if (path) {
+      const normalized = this.normalizeCachePath(this.getFullPath(path));
+      if (this.pathCache.get(normalized) === fileId) {
+        this.pathCache.delete(normalized);
+      }
+      return;
+    }
+    for (const [cachedPath, cachedId] of this.pathCache) {
+      if (cachedId === fileId) {
+        this.pathCache.delete(cachedPath);
+      }
+    }
+  }
+
+  async trashFile(path: string): Promise<void> {
+    const fullPath = this.getFullPath(path);
+    const fileId = await this.getFileIdByPath(fullPath);
+    if (!fileId) return;
+
+    await this.trashFileById(fileId, path);
   }
 }

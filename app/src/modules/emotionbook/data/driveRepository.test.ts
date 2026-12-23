@@ -238,4 +238,140 @@ describe('DriveEmotionBookRepository (WP-4)', () => {
       { coreEmotion: 'sad' },
     ]);
   });
+
+  it('skips tombstoned IDs, non-string id/situation, and future-dated records in importAll (M-02, M-03)', async () => {
+    const now = Date.parse('2026-12-22T10:00:00.000Z');
+    const gateway = new FakeDriveGateway();
+    const repo = new DriveEmotionBookRepository(gateway, identity, () => now);
+
+    const created = await repo.create({
+      dateTime: new Date(2026, 5, 1, 10, 0),
+      situation: 'To delete',
+      automaticThoughts: '',
+      emotionIntensity: 50,
+    });
+    await repo.remove(created);
+
+    const result = await repo.importAll([
+      {
+        id: created.id,
+        dateTime: new Date(2026, 5, 1, 10, 0),
+        situation: 'Should skip tombstone',
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      },
+      {
+        id: 123 as unknown as string,
+        dateTime: new Date(2026, 5, 2, 10, 0),
+        situation: 'Non-string id',
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      },
+      {
+        id: 'bad-sit-type',
+        dateTime: new Date(2026, 5, 2, 10, 0),
+        situation: 456 as unknown as string,
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      },
+      {
+        id: 'future-rec',
+        dateTime: new Date(now + 60_000),
+        situation: 'From the future',
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      },
+      {
+        id: 'good-rec',
+        dateTime: new Date(2026, 5, 3, 10, 0),
+        situation: 'Valid past record',
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      },
+    ]);
+
+    expect(result).toEqual({ imported: 1, skipped: 4 });
+    expect((await repo.exportAll()).map((r) => r.id)).toEqual(['good-rec']);
+  });
+
+  it('rejects future-dated writes and clamps timestamps against backward clock skew (M-03)', async () => {
+    let clock = Date.parse('2026-12-22T10:00:00.000Z');
+    const gateway = new FakeDriveGateway();
+    const repo = new DriveEmotionBookRepository(gateway, identity, () => clock);
+
+    await expect(
+      repo.create({
+        dateTime: new Date(clock + 1000),
+        situation: 'Future create',
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      })
+    ).rejects.toThrow(RangeError);
+
+    const created = await repo.create({
+      dateTime: new Date(clock - 10_000),
+      situation: 'Past create',
+      automaticThoughts: '',
+      emotionIntensity: 50,
+    });
+
+    await expect(
+      repo.update(created.id, {
+        dateTime: new Date(clock + 1000),
+        situation: 'Future update',
+        automaticThoughts: '',
+        emotionIntensity: 50,
+      })
+    ).rejects.toThrow(RangeError);
+
+    // Move clock backward before update and delete -> timestamps advance monotonically.
+    const initialUpdatedAt = Date.parse(created.updatedAt!);
+    clock -= 5000;
+    const updated = await repo.update(created.id, {
+      dateTime: new Date(clock - 10_000),
+      situation: 'Skewed edit',
+      automaticThoughts: '',
+      emotionIntensity: 60,
+    });
+    expect(Date.parse(updated.updatedAt!)).toBe(initialUpdatedAt + 1);
+
+    clock -= 5000;
+    await repo.remove(updated);
+    const monthFile = parseRemoteFile(
+      '2026-12.age',
+      await decryptData(identity.secretKey, gateway.getBytes('2026-12.age')!)
+    );
+    expect(monthFile.tombstones[0]).toEqual({
+      id: created.id,
+      deletedAt: initialUpdatedAt + 2,
+    });
+  });
+
+  it('documents Drive-only tombstone expiry resurrecting unmigrated legacy records after 365 days (M-01)', async () => {
+    const MS_PER_DAY = 24 * 60 * 60 * 1000;
+    let clock = Date.parse('2025-06-01T10:00:00.000Z');
+    const gateway = new FakeDriveGateway();
+    await seedLegacyYear(gateway, '2025', [
+      { id: 'leg-del', dateTime: '2025-05-01T10:00:00.000Z', situation: 'Legacy entry' },
+    ]);
+
+    const repo = new DriveEmotionBookRepository(gateway, identity, () => clock);
+    const [legacyRecord] = await repo.loadYear('2025');
+    await repo.remove(legacyRecord);
+    expect(await repo.loadYear('2025')).toEqual([]);
+
+    // After > 365 days without any local-store migration sync, writing another record to
+    // 2025-05.age prunes the tombstone while 2025.age still contains leg-del.
+    clock += 366 * MS_PER_DAY;
+    await repo.create({
+      dateTime: new Date('2025-05-02T10:00:00.000Z'),
+      situation: 'Later entry in same month',
+      automaticThoughts: '',
+      emotionIntensity: 50,
+    });
+
+    const freshRepo = new DriveEmotionBookRepository(gateway, identity, () => clock);
+    const reloadedIds = (await freshRepo.loadYear('2025')).map((r) => r.id);
+    expect(reloadedIds).toContain('leg-del');
+  });
 });

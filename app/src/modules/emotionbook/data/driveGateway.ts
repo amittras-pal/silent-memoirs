@@ -53,7 +53,7 @@ export function createGoogleDriveGateway(
     },
 
     async trash(file: RemoteFileMeta): Promise<void> {
-      await storage.trashFile(`${EMOTIONBOOK_DIR}/${file.name}`);
+      await storage.trashFileById(file.id, `${EMOTIONBOOK_DIR}/${file.name}`);
     },
   };
 }

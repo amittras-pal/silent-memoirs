@@ -72,6 +72,12 @@ function monthStateToParsed(month: string, state: MonthState): ParsedRemoteFile 
   };
 }
 
+/**
+ * Drops tombstones older than TOMBSTONE_RETENTION_DAYS (365 days).
+ * Drive-only mode never migrates or trashes legacy `YYYY.age` files, so legacy
+ * files require at least one local-store migration sync within 365 days to
+ * prevent deleted legacy records from reappearing after tombstone expiry.
+ */
 function pruneTombstones(tombstones: Map<string, number>, now: number): RemoteTombstone[] {
   const cutoff = now - TOMBSTONE_RETENTION_DAYS * MS_PER_DAY;
   const active: RemoteTombstone[] = [];
@@ -274,6 +280,9 @@ export class DriveEmotionBookRepository implements EmotionBookRepository {
   async create(input: ThoughtRecordInput): Promise<ThoughtRecord> {
     const now = this.now();
     const record = prepareRecord(input, {});
+    if (record.dateTime.getTime() > now) {
+      throw new RangeError('Thought record date cannot be in the future.');
+    }
     const month = monthKeyOf(record.dateTime);
     const row = toRecordRow(record, now, month);
 
@@ -291,11 +300,20 @@ export class DriveEmotionBookRepository implements EmotionBookRepository {
   async update(id: string, input: ThoughtRecordInput): Promise<ThoughtRecord> {
     const now = this.now();
     const updated = prepareRecord(input, { id });
+    if (updated.dateTime.getTime() > now) {
+      throw new RangeError('Thought record date cannot be in the future.');
+    }
     const newMonth = monthKeyOf(updated.dateTime);
     const oldMonth = this.recordMonthIndex.get(id) ?? newMonth;
-    const row = toRecordRow(updated, now, newMonth);
 
     const currentDest = await this.ensureMonthLoaded(newMonth);
+    const currentSrc = oldMonth === newMonth ? currentDest : await this.ensureMonthLoaded(oldMonth);
+    const existingUpdatedAt =
+      currentSrc.rows.get(id)?.updatedAt ?? currentDest.rows.get(id)?.updatedAt;
+    const writeTs =
+      existingUpdatedAt !== undefined ? Math.max(now, existingUpdatedAt + 1) : now;
+    const row = toRecordRow(updated, writeTs, newMonth);
+
     const nextDest = cloneMonthState(currentDest);
     nextDest.rows.set(id, row);
     nextDest.tombstones.delete(id);
@@ -305,8 +323,6 @@ export class DriveEmotionBookRepository implements EmotionBookRepository {
       this.recordMonthIndex.set(id, newMonth);
       return fromPayload(row.payload, row.updatedAt);
     }
-
-    const currentSrc = await this.ensureMonthLoaded(oldMonth);
 
     // Upload destination month first so an interrupted move never drops the record from Drive.
     await this.persistMonth(newMonth, nextDest, now);
@@ -327,9 +343,13 @@ export class DriveEmotionBookRepository implements EmotionBookRepository {
     const month = this.recordMonthIndex.get(record.id) ?? monthKeyOf(dateTime);
 
     const currentState = await this.ensureMonthLoaded(month);
+    const existingUpdatedAt =
+      currentState.rows.get(record.id)?.updatedAt ?? currentState.tombstones.get(record.id);
+    const deletedAt =
+      existingUpdatedAt !== undefined ? Math.max(now, existingUpdatedAt + 1) : now;
     const nextState = cloneMonthState(currentState);
     nextState.rows.delete(record.id);
-    nextState.tombstones.set(record.id, now);
+    nextState.tombstones.set(record.id, deletedAt);
 
     await this.persistMonth(month, nextState, now);
     this.recordMonthIndex.delete(record.id);
@@ -364,19 +384,32 @@ export class DriveEmotionBookRepository implements EmotionBookRepository {
       await this.loadYear(year);
     }
 
-    const { live } = mergeView(this.collectAllFiles());
-    const existingIds = new Set(live.map((row) => row.id));
+    const { live, tombstones } = mergeView(this.collectAllFiles());
+    const existingIds = new Set<string>([
+      ...live.map((row) => row.id),
+      ...tombstones.map((tombstone) => tombstone.id),
+    ]);
     const pendingByMonth = new Map<string, RecordRow[]>();
     let imported = 0;
     let skipped = 0;
 
     for (const raw of records) {
-      if (!raw || typeof raw !== 'object' || !raw.id || !raw.dateTime || !raw.situation) {
+      if (
+        !raw ||
+        typeof raw !== 'object' ||
+        typeof raw.id !== 'string' ||
+        !raw.id ||
+        typeof raw.situation !== 'string' ||
+        !raw.situation ||
+        (typeof raw.dateTime !== 'string' &&
+          typeof raw.dateTime !== 'number' &&
+          !(raw.dateTime instanceof Date))
+      ) {
         skipped++;
         continue;
       }
       const dateTime = new Date(raw.dateTime);
-      if (Number.isNaN(dateTime.getTime())) {
+      if (Number.isNaN(dateTime.getTime()) || dateTime.getTime() > now) {
         skipped++;
         continue;
       }

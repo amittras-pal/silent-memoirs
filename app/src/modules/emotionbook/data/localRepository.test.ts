@@ -96,6 +96,56 @@ describe('LocalEmotionBookRepository (WP-6)', () => {
       const exported = await repo.exportAll();
       expect(exported.map((r) => r.id)).toEqual(['imp-a']);
       expect(exported[0].emotionSelections).toEqual([{ coreEmotion: 'calm' }]);
+
+      // Rejects future-dated create/update (M-03) and skips non-string / future importAll entries (M-02, M-03).
+      await expect(
+        repo.create({
+          dateTime: new Date(clock + 1000),
+          situation: 'Future',
+          automaticThoughts: '',
+          emotionIntensity: 50,
+        })
+      ).rejects.toThrow(RangeError);
+      await expect(
+        repo.update('imp-a', {
+          dateTime: new Date(clock + 1000),
+          situation: 'Future edit',
+          automaticThoughts: '',
+          emotionIntensity: 50,
+        })
+      ).rejects.toThrow(RangeError);
+
+      const strictImp = await repo.importAll([
+        {
+          id: 999 as unknown as string,
+          dateTime: new Date(2026, 5, 1),
+          situation: 'Non-string id',
+          automaticThoughts: '',
+          emotionIntensity: 50,
+        },
+        {
+          id: 'bad-sit',
+          dateTime: new Date(2026, 5, 1),
+          situation: {} as unknown as string,
+          automaticThoughts: '',
+          emotionIntensity: 50,
+        },
+        {
+          id: 'bad-dt-type',
+          dateTime: true as unknown as Date,
+          situation: 'Bool date',
+          automaticThoughts: '',
+          emotionIntensity: 50,
+        },
+        {
+          id: 'future-imp',
+          dateTime: new Date(clock + 60_000),
+          situation: 'Future import',
+          automaticThoughts: '',
+          emotionIntensity: 50,
+        },
+      ]);
+      expect(strictImp).toEqual({ imported: 0, skipped: 4 });
     } finally {
       db.close();
     }

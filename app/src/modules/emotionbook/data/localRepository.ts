@@ -43,6 +43,9 @@ export class LocalEmotionBookRepository implements EmotionBookRepository {
   async create(input: ThoughtRecordInput): Promise<ThoughtRecord> {
     const now = this.now();
     const prepared = prepareRecord(input);
+    if (prepared.dateTime.getTime() > now) {
+      throw new RangeError('Thought record date cannot be in the future.');
+    }
     const row = toRecordRow(prepared, now, monthKeyOf(prepared.dateTime));
     await this.client.call({ kind: 'putRecord', row, now });
     this.onMutated?.(now);
@@ -52,6 +55,9 @@ export class LocalEmotionBookRepository implements EmotionBookRepository {
   async update(id: string, input: ThoughtRecordInput): Promise<ThoughtRecord> {
     const now = this.now();
     const prepared = prepareRecord(input, { id });
+    if (prepared.dateTime.getTime() > now) {
+      throw new RangeError('Thought record date cannot be in the future.');
+    }
     const row = toRecordRow(prepared, now, monthKeyOf(prepared.dateTime));
     await this.client.call({ kind: 'putRecord', row, now });
     this.onMutated?.(now);
@@ -82,12 +88,22 @@ export class LocalEmotionBookRepository implements EmotionBookRepository {
     let invalidSkipped = 0;
 
     for (const raw of records) {
-      if (!raw || typeof raw !== 'object' || !raw.id || !raw.dateTime || !raw.situation) {
+      if (
+        !raw ||
+        typeof raw !== 'object' ||
+        typeof raw.id !== 'string' ||
+        !raw.id ||
+        typeof raw.situation !== 'string' ||
+        !raw.situation ||
+        (typeof raw.dateTime !== 'string' &&
+          typeof raw.dateTime !== 'number' &&
+          !(raw.dateTime instanceof Date))
+      ) {
         invalidSkipped++;
         continue;
       }
       const dateTime = new Date(raw.dateTime);
-      if (Number.isNaN(dateTime.getTime())) {
+      if (Number.isNaN(dateTime.getTime()) || dateTime.getTime() > now) {
         invalidSkipped++;
         continue;
       }

@@ -256,4 +256,55 @@ describe('codec (WP-3)', () => {
       { id: 'deleted-in-month', deletedAt: Date.parse('2026-01-12T00:00:00.000Z') },
     ]);
   });
+
+  it('rejects unknown file format/version and survives malformed nested emotion entries (M-07)', () => {
+    expect(() =>
+      parseRemoteFile(
+        '2026-12.age',
+        JSON.stringify({ format: 'other/format', version: 2, records: [] })
+      )
+    ).toThrow(/Unsupported EmotionBook file format/);
+
+    expect(() =>
+      parseRemoteFile('2026-12.age', JSON.stringify({ version: 3, records: [] }))
+    ).toThrow(/Unsupported EmotionBook file version/);
+
+    expect(() =>
+      parseRemoteFile('2026-12.age', JSON.stringify({ version: 0, records: [] }))
+    ).toThrow(/Unsupported EmotionBook file version/);
+
+    expect(() =>
+      parseRemoteFile('2026-12.age', JSON.stringify({ version: '2', records: [] }))
+    ).toThrow(/Unsupported EmotionBook file version/);
+
+    const parsed = parseRemoteFile(
+      '2026-12.age',
+      JSON.stringify({
+        format: 'silent-memoirs/emotionbook-month',
+        version: 2,
+        records: [
+          {
+            id: 'malformed-emotions',
+            dateTime: '2026-12-10T10:00:00.000Z',
+            situation: 'Still parseable',
+            emotionIntensity: 40,
+            emotionSelections: [null, 42, { coreEmotion: 123, secondaryEmotion: 'calm' }],
+            emotionIntensities: [null, { emotionId: 99, intensity: 50 }, { emotionId: 'calm', intensity: 65 }],
+          },
+        ],
+      })
+    );
+    expect(parsed.invalid).toBe(0);
+    expect(parsed.rows).toHaveLength(1);
+    expect(parsed.rows[0].emotions).toEqual([
+      {
+        position: 0,
+        core: null,
+        secondary: 'calm',
+        tertiary: null,
+        emotionId: 'calm',
+        intensity: 65,
+      },
+    ]);
+  });
 });

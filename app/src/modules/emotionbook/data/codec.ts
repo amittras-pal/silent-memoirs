@@ -8,9 +8,15 @@ import { decideRecord, decideTombstone, type LocalMergeState } from './merge';
 import { toRecordRow, type RecordRow } from './prepareRecord';
 
 export const EMOTIONBOOK_DIR = 'emotionbook';
+/**
+ * Tombstone retention window (days). Legacy `YYYY.age` files are only removed by
+ * local-store migration syncs, so legacy files require at least one migration
+ * sync within 365 days to keep deleted legacy records from reappearing.
+ */
 export const TOMBSTONE_RETENTION_DAYS = 365;
 
 const MONTH_FILE_FORMAT = 'silent-memoirs/emotionbook-month';
+const MAX_SUPPORTED_FILE_VERSION = 2;
 const MONTH_FILE_REGEX = /^(\d{4})-(0[1-9]|1[0-2])\.age$/;
 const LEGACY_YEAR_FILE_REGEX = /^(\d{4})\.age$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -77,10 +83,27 @@ function toThoughtRecord(raw: Record<string, unknown>): ThoughtRecord | null {
   };
 
   if (Array.isArray(raw.emotionIntensities)) {
-    record.emotionIntensities = raw.emotionIntensities as EmotionIntensity[];
+    record.emotionIntensities = raw.emotionIntensities.filter(
+      (entry): entry is EmotionIntensity =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        typeof (entry as Record<string, unknown>).emotionId === 'string' &&
+        (typeof (entry as Record<string, unknown>).intensity === 'number' ||
+          typeof (entry as Record<string, unknown>).intensity === 'string')
+    );
   }
   if (Array.isArray(raw.emotionSelections)) {
-    record.emotionSelections = raw.emotionSelections as EmotionSelection[];
+    record.emotionSelections = raw.emotionSelections
+      .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
+      .map((entry): EmotionSelection => ({
+        ...(typeof entry.coreEmotion === 'string' ? { coreEmotion: entry.coreEmotion } : {}),
+        ...(typeof entry.secondaryEmotion === 'string'
+          ? { secondaryEmotion: entry.secondaryEmotion }
+          : {}),
+        ...(typeof entry.tertiaryEmotion === 'string'
+          ? { tertiaryEmotion: entry.tertiaryEmotion }
+          : {}),
+      }));
   }
   if (typeof raw.coreEmotion === 'string') {
     record.coreEmotion = raw.coreEmotion;
@@ -107,6 +130,19 @@ export function parseRemoteFile(name: string, json: string): ParsedRemoteFile {
   }
 
   const fileObj = parsed as Record<string, unknown>;
+  if (fileObj.format !== undefined && fileObj.format !== MONTH_FILE_FORMAT) {
+    throw new Error(`Unsupported EmotionBook file format: ${String(fileObj.format)}`);
+  }
+  if (
+    fileObj.version !== undefined &&
+    (typeof fileObj.version !== 'number' ||
+      !Number.isInteger(fileObj.version) ||
+      fileObj.version < 1 ||
+      fileObj.version > MAX_SUPPORTED_FILE_VERSION)
+  ) {
+    throw new Error(`Unsupported EmotionBook file version: ${String(fileObj.version)}`);
+  }
+
   const rows: RecordRow[] = [];
   const tombstones: RemoteTombstone[] = [];
   let invalid = 0;
