@@ -342,4 +342,50 @@ describe('dbClient (WP-5)', () => {
     await Promise.all([wipePromise, shutdownPromise]);
     expect(workerRecords[0].terminated).toBe(true);
   });
+
+  it('notifies onUnexpectedClose on pageshow(persisted) and worker.onerror, clears lastStartArgs on lock/logout, and zeroes keyBuffer on postMessage throw (L-02, L-07)', async () => {
+    const { dbClient } = await import('./dbClient');
+    const onUnexpected = vi.fn();
+    const unsub = dbClient.onUnexpectedClose!(onUnexpected);
+
+    workerHandler = (worker, msg) => {
+      if (msg.request.kind === 'start') {
+        worker.respond({
+          id: msg.id,
+          ok: true,
+          result: { salt: new Uint8Array(32), created: false },
+        });
+      } else if (msg.request.kind === 'close') {
+        worker.respond({ id: msg.id, ok: true, result: undefined });
+      }
+    };
+
+    await dbClient.start('pid-l02', 'acct-l02');
+
+    // Synchronous postMessage failure in open() zeroes keyBuffer before rethrowing.
+    const keyBytes = new Uint8Array(32).fill(0x55);
+    const origPostMessage = workerRecords[0].instance.postMessage.bind(workerRecords[0].instance);
+    workerRecords[0].instance.postMessage = () => {
+      throw new Error('postMessage failed');
+    };
+    await expect(dbClient.open(keyBytes)).rejects.toMatchObject({ code: 'INTERNAL' });
+    expect(keyBytes.every((b) => b === 0)).toBe(true);
+    workerRecords[0].instance.postMessage = origPostMessage;
+
+    // worker.onerror notifies unexpected close.
+    workerRecords[0].instance.onerror?.(new Event('error'));
+    expect(onUnexpected).toHaveBeenCalledTimes(1);
+
+    // pageshow with persisted=true when closed notifies unexpected close.
+    const pageshowEvent = Object.assign(new Event('pageshow'), { persisted: true });
+    env.windowTarget.dispatchEvent(pageshowEvent);
+    expect(onUnexpected).toHaveBeenCalledTimes(2);
+
+    // VAULT_LOCKED_EVENT clears lastStartArgs so requestTakeover() without args fails.
+    await dbClient.start('pid-l02-b', 'acct-l02');
+    emitAppEvent(VAULT_LOCKED_EVENT);
+    await expect(dbClient.requestTakeover()).rejects.toMatchObject({ code: 'INTERNAL' });
+
+    unsub();
+  });
 });

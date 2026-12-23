@@ -46,6 +46,7 @@ export interface EmotionBookDbClient {
   shutdown(reason: ShutdownReason): Promise<void>;
   requestTakeover(pid?: string, accountHash?: string, appVersion?: string): Promise<StartResult>;
   onMovedAway(cb: () => void): () => void;
+  onUnexpectedClose?(cb: () => void): () => void;
 }
 
 interface PendingCall {
@@ -87,6 +88,7 @@ class LocalDbClient implements EmotionBookDbClient {
   private lastStartArgs: { pid: string; accountHash: string; appVersion: string } | null = null;
   private channel: BroadcastChannel | null = null;
   private movedAwayListeners = new Set<() => void>();
+  private unexpectedCloseListeners = new Set<() => void>();
   private openState = false;
   private startedState = false;
   private lifecycleAttached = false;
@@ -112,14 +114,28 @@ class LocalDbClient implements EmotionBookDbClient {
     this.lifecycleAttached = true;
 
     window.addEventListener(VAULT_LOCKED_EVENT, () => {
+      this.lastStartArgs = null;
       void this.shutdown('lock');
     });
     window.addEventListener(APP_LOGOUT_EVENT, () => {
+      this.lastStartArgs = null;
       void this.shutdown('logout');
     });
     window.addEventListener('pagehide', () => {
       void this.shutdown('pagehide');
     });
+    window.addEventListener('pageshow', (event: Event) => {
+      const persisted = 'persisted' in event && Boolean((event as PageTransitionEvent).persisted);
+      if (persisted && !this.isOpen) {
+        this.emitUnexpectedClose();
+      }
+    });
+  }
+
+  private emitUnexpectedClose(): void {
+    for (const listener of this.unexpectedCloseListeners) {
+      listener();
+    }
   }
 
   private closeChannel(): void {
@@ -177,11 +193,13 @@ class LocalDbClient implements EmotionBookDbClient {
     worker.onerror = () => {
       if (gen !== this.generation) return;
       this.terminateWorkerNow('error');
+      this.emitUnexpectedClose();
     };
 
     worker.onmessageerror = () => {
       if (gen !== this.generation) return;
       this.terminateWorkerNow('error');
+      this.emitUnexpectedClose();
     };
 
     this.worker = worker;
@@ -205,6 +223,9 @@ class LocalDbClient implements EmotionBookDbClient {
     this.openState = false;
     this.startedState = false;
     this.currentPid = null;
+    if (reason === 'lock' || reason === 'logout') {
+      this.lastStartArgs = null;
+    }
     this.generation++;
     this.closeChannel();
 
@@ -326,9 +347,18 @@ class LocalDbClient implements EmotionBookDbClient {
       keyBuffer = copy.buffer;
     }
 
-    const result = await this.sendRaw<OpenResult>({ kind: 'open', key: keyBuffer }, [keyBuffer]);
-    this.openState = true;
-    return result;
+    try {
+      const result = await this.sendRaw<OpenResult>({ kind: 'open', key: keyBuffer }, [keyBuffer]);
+      this.openState = true;
+      return result;
+    } catch (err) {
+      try {
+        new Uint8Array(keyBuffer).fill(0);
+      } catch {
+        // Buffer may already be detached if transfer succeeded before rejection.
+      }
+      throw err;
+    }
   }
 
   async call<K extends DbRequest['kind']>(
@@ -448,8 +478,9 @@ class LocalDbClient implements EmotionBookDbClient {
       throw new DbClientError('INTERNAL', 'Cannot request takeover without store identity.');
     }
 
+    const shouldNotifyOthers = !(this.currentPid === targetPid && this.worker !== null);
     const takeoverChannel =
-      typeof BroadcastChannel !== 'undefined'
+      shouldNotifyOthers && typeof BroadcastChannel !== 'undefined'
         ? new BroadcastChannel(channelNameFor(targetPid))
         : null;
     takeoverChannel?.postMessage({ type: 'takeover' });
@@ -492,6 +523,13 @@ class LocalDbClient implements EmotionBookDbClient {
     this.movedAwayListeners.add(cb);
     return () => {
       this.movedAwayListeners.delete(cb);
+    };
+  }
+
+  onUnexpectedClose(cb: () => void): () => void {
+    this.unexpectedCloseListeners.add(cb);
+    return () => {
+      this.unexpectedCloseListeners.delete(cb);
     };
   }
 }

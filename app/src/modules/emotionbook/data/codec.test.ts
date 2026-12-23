@@ -307,4 +307,42 @@ describe('codec (WP-3)', () => {
       },
     ]);
   });
+
+  it('mergeView resolves exact-timestamp ties deterministically regardless of input order (L-07)', () => {
+    const mJan = parseRemoteFile(
+      '2026-01.age',
+      JSON.stringify({
+        version: 2,
+        records: [
+          {
+            id: 'tie-id',
+            dateTime: '2026-01-10T10:00:00.000Z',
+            situation: 'January copy',
+            emotionIntensity: 50,
+            updatedAt: '2026-02-01T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+    const mFeb = parseRemoteFile(
+      '2026-02.age',
+      JSON.stringify({
+        version: 2,
+        records: [
+          {
+            id: 'tie-id',
+            dateTime: '2026-02-10T10:00:00.000Z',
+            situation: 'February copy',
+            emotionIntensity: 50,
+            updatedAt: '2026-02-01T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const ab = mergeView([mJan, mFeb]);
+    const ba = mergeView([mFeb, mJan]);
+    expect(ab.live.map((r) => r.situation)).toEqual(['January copy']);
+    expect(ba.live.map((r) => r.situation)).toEqual(['January copy']);
+  });
 });

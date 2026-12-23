@@ -562,4 +562,67 @@ describe('syncEmotionBook (WP-8)', () => {
       db.close();
     }
   });
+
+  it('scopes inFlightSync by pid, shares progress callbacks, and counts tombstone wins in remoteWins (L-04, L-07)', async () => {
+    const db = await openMemoryDb();
+    try {
+      const client = createInMemoryDbClient(db);
+      const gateway = new FakeDriveGateway();
+      const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+
+      dbOps.putRecord(db, makeRow('live-to-del', new Date(2026, 11, 5, 9, 0), 'Local live', t0, '2026-12'), t0);
+      gateway.seedFile(
+        '2026-12.age',
+        await encryptMonth(
+          '2026-12',
+          [],
+          [
+            { id: 'live-to-del', deletedAt: t0 + 5000 }, // remote tombstone overwrites local live -> remoteWin
+            { id: 'remote-stub', deletedAt: t0 + 4000 }, // stub insert -> NOT a remoteWin
+          ],
+          t0 + 5000
+        )
+      );
+
+      let releaseList!: () => void;
+      const listGate = new Promise<void>((resolve) => {
+        releaseList = resolve;
+      });
+      const origList = gateway.list.bind(gateway);
+      gateway.list = async () => {
+        await listGate;
+        return origList();
+      };
+
+      const progressA: string[] = [];
+      const progressB: string[] = [];
+      const p1 = syncEmotionBook(
+        { gateway, identity, db: client, pid: 'pid-a', ensureFreshToken: async () => {}, now: () => t0 + 6000 },
+        { reason: 'manual' },
+        (p) => progressA.push(p.phase)
+      );
+      const p2 = syncEmotionBook(
+        { gateway, identity, db: client, pid: 'pid-a', ensureFreshToken: async () => {}, now: () => t0 + 6000 },
+        { reason: 'manual' },
+        (p) => progressB.push(p.phase)
+      );
+      expect(p1).toBe(p2);
+
+      // Different pid queues behind p1 rather than returning p1's promise.
+      const p3 = syncEmotionBook(
+        { gateway, identity, db: client, pid: 'pid-b', ensureFreshToken: async () => {}, now: () => t0 + 7000 },
+        { reason: 'manual' }
+      );
+      expect(p3).not.toBe(p1);
+
+      releaseList();
+      const [reportA, , reportB] = await Promise.all([p1, p2, p3]);
+      expect(reportA.remoteWins).toBe(1);
+      expect(progressA.length).toBeGreaterThan(0);
+      expect(progressB).toEqual(progressA);
+      expect(reportB.pulled).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });

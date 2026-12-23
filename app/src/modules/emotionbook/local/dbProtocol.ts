@@ -56,6 +56,7 @@ export interface MergeRemoteResult {
   replaced: number;
   kept: number;
   tombstoned: number;
+  tombstonesApplied: number;
 }
 
 export interface DriveFileRow {

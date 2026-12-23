@@ -253,8 +253,12 @@ export function mergeView(
   files: ParsedRemoteFile[]
 ): { live: RecordRow[]; tombstones: RemoteTombstone[] } {
   const orderedFiles = [
-    ...files.filter((file) => file.kind === 'month'),
-    ...files.filter((file) => file.kind === 'legacy-year'),
+    ...files
+      .filter((file) => file.kind === 'month')
+      .sort((a, b) => a.partitionKey.localeCompare(b.partitionKey)),
+    ...files
+      .filter((file) => file.kind === 'legacy-year')
+      .sort((a, b) => a.partitionKey.localeCompare(b.partitionKey)),
   ];
 
   const stateById = new Map<

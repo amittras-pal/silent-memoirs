@@ -252,7 +252,13 @@ describe('schema + dbOps against vendored sqlite3mc in Node 24 (WP-5)', () => {
         [{ id: 'stub-del', deletedAt: 1500 }],
         2000
       );
-      expect(merge1).toEqual({ inserted: 1, replaced: 0, kept: 1, tombstoned: 1 });
+      expect(merge1).toEqual({
+        inserted: 1,
+        replaced: 0,
+        kept: 1,
+        tombstoned: 1,
+        tombstonesApplied: 0,
+      });
 
       // Newer remote replaces local row and clears change_seq to 0.
       const remoteWin = makeRow({
@@ -269,7 +275,13 @@ describe('schema + dbOps against vendored sqlite3mc in Node 24 (WP-5)', () => {
         [],
         2500
       );
-      expect(merge2).toEqual({ inserted: 0, replaced: 1, kept: 0, tombstoned: 0 });
+      expect(merge2).toEqual({
+        inserted: 0,
+        replaced: 1,
+        kept: 0,
+        tombstoned: 0,
+        tombstonesApplied: 0,
+      });
       expect(
         db.selectValue<number>('SELECT change_seq FROM record WHERE id = ?', ['shared'])
       ).toBe(0);

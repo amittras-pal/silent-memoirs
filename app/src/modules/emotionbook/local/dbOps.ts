@@ -283,6 +283,7 @@ export function mergeRemote(
   let replaced = 0;
   let kept = 0;
   let tombstoned = 0;
+  let tombstonesApplied = 0;
   let replacedByRemote = 0;
   const migrationMonths = new Set<string>();
 
@@ -379,6 +380,7 @@ export function mergeRemote(
         );
       }
       db.exec('DELETE FROM record_emotion WHERE record_id = ?', { bind: [tombstone.id] });
+      tombstonesApplied++;
       replacedByRemote++;
     }
     tombstoned++;
@@ -419,7 +421,7 @@ export function mergeRemote(
     { bind: [file.name, file.kind, file.partitionKey, file.id, file.md5] }
   );
 
-  return { inserted, replaced, kept, tombstoned };
+  return { inserted, replaced, kept, tombstoned, tombstonesApplied };
 }
 
 export function getDriveFiles(db: Sqlite3Db): DriveFileRow[] {

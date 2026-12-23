@@ -18,6 +18,7 @@ export interface EnrollLocalStoreArgs {
   client?: EmotionBookDbClient;
   now?: () => number;
   onProgress?: (progress: BootstrapProgress) => void;
+  onPersistGranted?: () => void;
 }
 
 export interface EnrollLocalStoreResult {
@@ -27,7 +28,7 @@ export interface EnrollLocalStoreResult {
 
 const PERSIST_REQUEST_TIMEOUT_MS = 2000;
 
-async function requestPersistentStorage(): Promise<boolean> {
+async function requestPersistentStorage(onPersistGranted?: () => void): Promise<boolean> {
   if (typeof navigator === 'undefined') {
     return false;
   }
@@ -43,11 +44,20 @@ async function requestPersistentStorage(): Promise<boolean> {
   }
 
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
   try {
     // Firefox shows a non-modal permission prompt whose promise stays pending if unanswered.
     const persistPromise = navigator.storage.persist().catch(() => false);
+    void persistPromise.then((granted) => {
+      if (timedOut && granted) {
+        onPersistGranted?.();
+      }
+    });
     const timeoutPromise = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), PERSIST_REQUEST_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        timedOut = true;
+        resolve(false);
+      }, PERSIST_REQUEST_TIMEOUT_MS);
     });
     return await Promise.race([persistPromise, timeoutPromise]);
   } catch {
@@ -101,7 +111,7 @@ export async function enrollLocalStore(
   }
 
   const client = args.client ?? dbClient;
-  const persisted = await requestPersistentStorage();
+  const persisted = await requestPersistentStorage(args.onPersistGranted);
 
   if (!(client.isOpen && client.pid === args.pid)) {
     const opened = await openLocalStoreOnce({

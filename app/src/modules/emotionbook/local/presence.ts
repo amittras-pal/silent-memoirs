@@ -135,9 +135,14 @@ export async function listStores(): Promise<{ pid: string; accountHash: string }
 
   for await (const [name, handle] of iterable.entries()) {
     if (handle.kind !== 'directory' || !isValidStorePid(name)) continue;
-    const meta = await readMeta(name);
-    if (meta) {
-      stores.push({ pid: name, accountHash: meta.accountHash });
+    try {
+      const meta = await readMeta(name);
+      if (meta) {
+        stores.push({ pid: name, accountHash: meta.accountHash });
+      }
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : 'unknown';
+      console.warn(`Skipping unreadable EmotionBook store entry (${errName}).`);
     }
   }
 

@@ -26,7 +26,13 @@ export interface SyncContext {
 
 export type { SyncProgress, SyncReason, SyncReport };
 
-let inFlightSync: Promise<SyncReport> | null = null;
+interface InFlightSync {
+  pid: string | undefined;
+  listeners: Set<(progress: SyncProgress) => void>;
+  promise: Promise<SyncReport>;
+}
+
+let inFlightSync: InFlightSync | null = null;
 
 function sanitizeSyncError(err: unknown, fallback: string): string {
   if (err instanceof UnauthorizedError) {
@@ -249,7 +255,7 @@ async function runSync(
           now: clock(),
         });
         pulled.push(file.name);
-        remoteWins += mergeResult.replaced;
+        remoteWins += mergeResult.replaced + mergeResult.tombstonesApplied;
         if (parsed.invalid > 0) {
           console.warn(
             `EmotionBook sync skipped ${parsed.invalid} invalid item(s) in ${file.name}.`
@@ -456,15 +462,45 @@ export function syncEmotionBook(
   onProgress?: (progress: SyncProgress) => void
 ): Promise<SyncReport> {
   void opts.reason;
-  if (inFlightSync) {
-    return inFlightSync;
+
+  if (inFlightSync && inFlightSync.pid === ctx.pid) {
+    if (onProgress) {
+      inFlightSync.listeners.add(onProgress);
+    }
+    return inFlightSync.promise;
   }
 
-  const promise = runSync(ctx, onProgress).finally(() => {
-    if (inFlightSync === promise) {
-      inFlightSync = null;
+  const listeners = new Set<(progress: SyncProgress) => void>();
+  if (onProgress) {
+    listeners.add(onProgress);
+  }
+  const emitProgress = (progress: SyncProgress) => {
+    for (const listener of listeners) {
+      listener(progress);
     }
-  });
-  inFlightSync = promise;
+  };
+
+  const prevInFlight = inFlightSync;
+  const promise = (async (): Promise<SyncReport> => {
+    if (prevInFlight) {
+      await prevInFlight.promise.catch(() => {
+        // Wait for prior partition sync to settle before starting another.
+      });
+    }
+    return runSync(ctx, emitProgress);
+  })();
+
+  const entry: InFlightSync = { pid: ctx.pid, listeners, promise };
+  inFlightSync = entry;
+  promise
+    .finally(() => {
+      listeners.clear();
+      if (inFlightSync === entry) {
+        inFlightSync = null;
+      }
+    })
+    .catch(() => {
+      // Errors are surfaced to callers awaiting promise.
+    });
   return promise;
 }

@@ -312,4 +312,58 @@ describe('presence (WP-5)', () => {
     await removeLocalStore('pid-empty');
     expect(await inspectLocalStore('pid-empty')).toEqual({ status: 'missing' });
   });
+
+  it('listStores skips unreadable entries while returning healthy stores (L-03)', async () => {
+    const validSalt = encodeSaltBase64Url(new Uint8Array(SALT_BYTE_LENGTH).fill(9));
+    const smChildren = new Map<string, MockEntry>([
+      ['pid-broken', { kind: 'directory', children: new Map([[META_FILE_NAME, { kind: 'file', content: '' }]]) }],
+      [
+        'pid-ok',
+        {
+          kind: 'directory',
+          children: new Map([
+            [
+              META_FILE_NAME,
+              {
+                kind: 'file',
+                content: JSON.stringify({
+                  v: 1,
+                  salt: validSalt,
+                  accountHash: 'hash-ok',
+                  createdAt: '2026-12-23T00:00:00.000Z',
+                  appVersion: '1.1.0',
+                }),
+              },
+            ],
+          ]),
+        },
+      ],
+    ]);
+
+    const baseRoot = createMockOpfs(new Map([[STORE_ROOT_DIR, { kind: 'directory', children: smChildren }]]));
+    const wrappedRoot = {
+      ...baseRoot,
+      async getDirectoryHandle(name: string, opts?: { create?: boolean }) {
+        const smHandle = await baseRoot.getDirectoryHandle(name, opts);
+        return {
+          ...smHandle,
+          async getDirectoryHandle(pidName: string, innerOpts?: { create?: boolean }) {
+            if (pidName === 'pid-broken') {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+            return smHandle.getDirectoryHandle(pidName, innerOpts);
+          },
+          entries: smHandle.entries.bind(smHandle),
+        };
+      },
+    } as unknown as FileSystemDirectoryHandle;
+
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { storage: { getDirectory: async () => wrappedRoot } },
+      configurable: true,
+      writable: true,
+    });
+
+    expect(await listStores()).toEqual([{ pid: 'pid-ok', accountHash: 'hash-ok' }]);
+  });
 });
