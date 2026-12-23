@@ -32,6 +32,11 @@ npm install
 npm run dev
 npm run build
 npm run lint
+npm run test
+npm run test:watch
+npm run test:coverage
+npm run test:e2e
+npm run vendor:sqlite3mc
 ```
 
 Do not run npm, Vite, lint, or build commands from the repository root.
@@ -53,12 +58,14 @@ Core directives:
 ## 4. Technology Stack
 
 - Framework: React + TypeScript + Vite
-- UI: Mantine (`@mantine/core`, `@mantine/dates`, `@mantine/hooks`)
-- Routing: `react-router-dom` (BrowserRouter)
+- UI: Mantine (`@mantine/core`, `@mantine/dates`, `@mantine/hooks`, `@mantine/notifications`)
+- Routing: `react-router-dom` (`HashRouter`)
 - Editor: `@uiw/react-md-editor`
 - Cloud storage: Google Drive API via OAuth (`@react-oauth/google`)
-- Crypto: `@kanru/rage-wasm` (`age`) + Web Crypto API (PBKDF2 fallback)
-- PWA: `vite-plugin-pwa` (`registerType: autoUpdate`)
+- Crypto: `@kanru/rage-wasm` (`age`) + Web Crypto API (PBKDF2 / HKDF)
+- Local encrypted DB (EmotionBook): vendored SQLite3MultipleCiphers (`public/vendor/sqlite3mc/2.8.0/`) in a dedicated Web Worker using OPFS SAH Pool VFS
+- PWA: `vite-plugin-pwa` (`injectRegister: null`, ignores `vendor/sqlite3mc/**` in Workbox precaching)
+- Testing: Vitest (`npm run test`, Node environment) + Playwright E2E (`npm run test:e2e`)
 
 ---
 
@@ -73,6 +80,8 @@ Routing is now URL-driven using `react-router-dom`, not only conditional renderi
   - `/editor`
   - `/entries`
   - `/viewer`
+  - `/settings`
+  - `/emotionbook`
 - Query params:
   - `?e=` stores encoded entry path for editor/viewer routes.
   - `?dir=` stores encoded directory path for entries explorer route.
@@ -120,6 +129,13 @@ Sync engine (`src/lib/sync.ts`):
 - Directory explorer is manifest-driven (`EntryDirectory` + `EntryMetadata`).
 - If manifest is missing, the app rebuilds it by scanning year folders.
 - Current delete behavior is hard delete + manifest rewrite (no tombstone workflow at this time).
+
+EmotionBook module (`src/modules/emotionbook/`):
+- Supports both Drive mode (`data/driveRepository.ts`) and opt-in encrypted local store mode (`data/localRepository.ts` backed by SQLite3MultipleCiphers + ChaCha20 in `local/db.worker.ts`).
+- Drive layout v2 stores one encrypted file per month at `emotionbook/YYYY-MM.age` with per-record LWW `updatedAt` timestamps and 365-day tombstones (`TOMBSTONE_RETENTION_DAYS`). Legacy `emotionbook/YYYY.age` files are read in both modes and trashed only after verified migration via local-store sync.
+- Key lifecycle, single-flight opening (`openLocalStoreOnce`), single-tab ownership (Web Locks + `BroadcastChannel`), bootstrap, and sync live under `local/`; sync status beacon, prefs, reminder logic, and shared manual sync hook live under `sync/`.
+- Pure state reducer lives in `emotionBookState.ts`; `useEmotionBook.ts` wires repository loads, silent pull refreshes, and mutation actions.
+- The worker, DB client, syncEngine, and SQLite WASM assets are lazy-loaded and must not be preloaded by `dist/index.html`.
 
 ---
 

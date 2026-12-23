@@ -7,7 +7,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../../components/SessionManager';
+import { useSessionManager } from '../../../components/SessionManager';
+import { ensureFreshGoogleToken } from '../../../lib/sessionToken';
 import { useAppContext } from '../../../contexts/AppContext';
 import { computeAccountHash } from '../../../lib/devicePartition';
 import { UnauthorizedError } from '../../../lib/storage';
@@ -46,9 +47,8 @@ function toStoreError(err: unknown): StoreError {
   if (err instanceof DbClientError) {
     return { code: err.code, message: err.message };
   }
-  if (err instanceof Error && err.message) {
-    return { code: 'INTERNAL', message: err.message };
-  }
+  const errName = err instanceof Error ? err.name : 'unknown';
+  console.error(`EmotionBook store error (${errName}).`);
   return { code: 'INTERNAL', message: 'Failed to open local EmotionBook store.' };
 }
 
@@ -88,7 +88,7 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
   }, []);
 
   useEffect(() => {
-    return dbClient.onMovedAway(() => {
+    const unsubMovedAway = dbClient.onMovedAway(() => {
       if (!mountedRef.current) return;
       runIdRef.current++;
       setResolved({
@@ -98,17 +98,40 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         movedAway: true,
       });
     });
+    const unsubUnexpectedClose = dbClient.onUnexpectedClose?.(() => {
+      if (!mountedRef.current) return;
+      setRefreshNonce((n) => n + 1);
+    });
+    return () => {
+      unsubMovedAway();
+      unsubUnexpectedClose?.();
+    };
   }, [devicePartitionId]);
+
+  useEffect(() => {
+    if (!persistDenied || typeof window === 'undefined') return;
+    const checkPersisted = () => {
+      if (typeof navigator === 'undefined' || typeof navigator.storage?.persisted !== 'function') {
+        return;
+      }
+      void navigator.storage
+        .persisted()
+        .then((granted) => {
+          if (granted && mountedRef.current) {
+            setPersistDenied(false);
+          }
+        })
+        .catch(() => {
+          // Ignore persisted() query errors.
+        });
+    };
+    window.addEventListener('focus', checkPersisted);
+    return () => window.removeEventListener('focus', checkPersisted);
+  }, [persistDenied]);
 
   const ensureFreshToken = useCallback(async () => {
     if (!storage) return;
-    const raw =
-      typeof localStorage !== 'undefined' ? localStorage.getItem('token_issued_at') : null;
-    const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    if (!Number.isFinite(issuedAt) || Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS) {
-      const token = await triggerRefresh(true);
-      storage.updateToken(token);
-    }
+    await ensureFreshGoogleToken(storage, triggerRefresh);
   }, [storage, triggerRefresh]);
 
   const gateway = useMemo(() => {
@@ -523,6 +546,11 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         onProgress: (progress) => {
           if (mountedRef.current && runId === runIdRef.current) {
             setEnrollProgress(progress);
+          }
+        },
+        onPersistGranted: () => {
+          if (mountedRef.current) {
+            setPersistDenied(false);
           }
         },
       });

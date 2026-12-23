@@ -55,8 +55,9 @@ import {
 import { readPrefs } from "../modules/emotionbook/sync/prefs";
 import { readStatusBeacon } from "../modules/emotionbook/sync/statusBeacon";
 import { useEmotionBookSyncStatus } from "../modules/emotionbook/sync/useEmotionBookSyncStatus";
+import { ensureFreshGoogleToken } from "../lib/sessionToken";
 import { ExportProgressIndicator } from "./ExportProgressIndicator";
-import { SESSION_REFRESH_TARGET_MS, useSessionManager } from "./SessionManager";
+import { useSessionManager } from "./SessionManager";
 import { SessionTimerWidget } from "./SessionTimerWidget";
 
 const SYNC_ON_OPEN_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -92,6 +93,7 @@ export function ProtectedLayout() {
   const [removeModalOpen, setRemoveModalOpen] = useState(false);
   const [removingStore, setRemovingStore] = useState(false);
   const [removeStoreError, setRemoveStoreError] = useState<string | null>(null);
+  const [removeStoreErrorColor, setRemoveStoreErrorColor] = useState<"yellow" | "red">("red");
   const syncOnOpenAttemptedRef = useRef<string | null>(null);
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const location = useLocation();
@@ -99,18 +101,7 @@ export function ProtectedLayout() {
 
   const ensureFreshToken = useCallback(async () => {
     if (!storage) return;
-    const raw =
-      typeof localStorage !== "undefined"
-        ? localStorage.getItem("token_issued_at")
-        : null;
-    const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    if (
-      !Number.isFinite(issuedAt) ||
-      Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS
-    ) {
-      const token = await triggerRefresh(true);
-      storage.updateToken(token);
-    }
+    await ensureFreshGoogleToken(storage, triggerRefresh);
   }, [storage, triggerRefresh]);
 
   // Optional sync on app open (off by default; runs once per unlock when last sync >= 24 h ago).
@@ -205,9 +196,11 @@ export function ProtectedLayout() {
       closeLogoutModal();
       handleLogout();
     } catch (err) {
+      const locked = isLockedByOtherTabError(err);
+      setRemoveStoreErrorColor(locked ? "yellow" : "red");
       setRemoveStoreError(
-        isLockedByOtherTabError(err)
-          ? "EmotionBook is open in another tab. Close it or take over before removing local data."
+        locked
+          ? "EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data."
           : getSafeSyncErrorMessage(
               err,
               "Failed to remove local EmotionBook data.",
@@ -724,6 +717,7 @@ export function ProtectedLayout() {
         unsyncedSince={ebStatus.unsyncedSince}
         removing={removingStore}
         error={removeStoreError}
+        errorColor={removeStoreErrorColor}
       />
 
       <ExportProgressIndicator

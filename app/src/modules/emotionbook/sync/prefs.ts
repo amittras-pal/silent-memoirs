@@ -34,13 +34,9 @@ function emitPrefsChange(pid: string): void {
   window.dispatchEvent(new CustomEvent<{ pid: string }>(PREFS_EVENT, { detail: { pid } }));
 }
 
-export function readPrefs(pid: string): EmotionBookPrefs {
-  if (typeof localStorage === 'undefined' || !pid) {
-    return defaultPrefs();
-  }
+export function parsePrefs(raw: string | null): EmotionBookPrefs {
+  if (!raw) return defaultPrefs();
   try {
-    const raw = localStorage.getItem(prefsKey(pid));
-    if (!raw) return defaultPrefs();
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return defaultPrefs();
     const obj = parsed as Record<string, unknown>;
@@ -54,6 +50,17 @@ export function readPrefs(pid: string): EmotionBookPrefs {
       enrollPromptDismissed:
         typeof obj.enrollPromptDismissed === 'boolean' ? obj.enrollPromptDismissed : false,
     };
+  } catch {
+    return defaultPrefs();
+  }
+}
+
+export function readPrefs(pid: string): EmotionBookPrefs {
+  if (typeof localStorage === 'undefined' || !pid) {
+    return defaultPrefs();
+  }
+  try {
+    return parsePrefs(localStorage.getItem(prefsKey(pid)));
   } catch {
     return defaultPrefs();
   }

@@ -23,13 +23,13 @@ export function SyncStatusBar({ status, onSync }: SyncStatusBarProps) {
     color = 'blue';
     Icon = IconCloudUpload;
   } else if (status.lastError) {
-    text = 'Last sync failed · Retry';
+    text = 'Last sync failed';
     color = 'red';
     Icon = IconCloudExclamation;
   } else if (status.level === 'none') {
     text =
       status.lastSyncAt !== null
-        ? `Backed up to Drive · ${formatRelativeTime(status.lastSyncAt)}`
+        ? `Backed up to Drive · ${formatRelativeTime(status.lastSyncAt, status.now)}`
         : 'Backed up to Drive';
     color = 'teal';
     Icon = IconCloudCheck;
@@ -40,8 +40,8 @@ export function SyncStatusBar({ status, onSync }: SyncStatusBarProps) {
   }
 
   return (
-    <Group gap="xs" wrap="nowrap">
-      <Group gap={6} wrap="nowrap">
+    <Group gap="xs" wrap="wrap">
+      <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
         <Icon size={16} stroke={1.7} color={`var(--mantine-color-${color}-6)`} />
         <Text size="xs" c={color}>
           {text}

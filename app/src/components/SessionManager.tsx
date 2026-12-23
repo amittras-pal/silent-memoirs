@@ -9,14 +9,15 @@ import {
   notifyGoogleTokenIssued,
 } from '../lib/googleAuth';
 
+import { SESSION_REFRESH_TARGET_MS } from '../lib/sessionToken';
+
 declare global {
   interface Window {
     google?: any;
   }
 }
 
-// Token lifetime is typically 60 mins. We target refreshing at 50 mins.
-export const SESSION_REFRESH_TARGET_MS = 50 * 60 * 1000;
+export { SESSION_REFRESH_TARGET_MS };
 
 interface SessionContextType {
   triggerRefresh: (silent: boolean) => Promise<string>;
@@ -137,6 +138,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const handleCancelReconnect = () => {
+    flushQueue(new Error('Google Drive re-authentication cancelled.'));
+  };
+
   // Pre-emptive check loop
   useEffect(() => {
     if (!tokenIssuedAt) return;
@@ -211,6 +216,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             onClick={handleManualReconnect}
           >
             Reconnect Google Drive
+          </Button>
+          <Button
+            size="sm"
+            variant="subtle"
+            color="gray"
+            onClick={handleCancelReconnect}
+          >
+            Cancel
           </Button>
         </Stack>
       </Modal>

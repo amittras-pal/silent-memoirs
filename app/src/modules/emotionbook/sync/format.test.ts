@@ -55,12 +55,18 @@ describe('sync format helpers (WP-9)', () => {
     expect(formatPendingUnsyncedBanner(0, ' (since Dec 1, 2026)')).toBe(
       'Pending thought record changes exist only on this device (since Dec 1, 2026). Sync now to back them up.'
     );
+    expect(formatPendingUnsyncedBanner(1, ' (since Dec 1, 2026)')).toBe(
+      '1 thought record change exists only on this device (since Dec 1, 2026). Sync now to back it up.'
+    );
     expect(formatPendingUnsyncedBanner(3, '')).toBe(
       '3 thought record changes exist only on this device. Sync now to back them up.'
     );
 
     expect(formatPendingUnsyncedRemoval(0)).toBe(
       "Pending changes that aren't on Google Drive will be lost permanently."
+    );
+    expect(formatPendingUnsyncedRemoval(1)).toBe(
+      "1 change that isn't on Google Drive will be lost permanently."
     );
     expect(formatPendingUnsyncedRemoval(2)).toBe(
       "2 changes that aren't on Google Drive will be lost permanently."

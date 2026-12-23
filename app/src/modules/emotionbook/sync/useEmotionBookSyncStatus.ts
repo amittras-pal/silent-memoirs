@@ -4,7 +4,7 @@ import {
   getLiveSyncState,
   subscribeLiveSyncState,
 } from './liveState';
-import { defaultPrefs, prefsKey, readPrefs, subscribePrefs, type EmotionBookPrefs } from './prefs';
+import { parsePrefs, prefsKey, subscribePrefs, type EmotionBookPrefs } from './prefs';
 import { computeReminderLevel, type ReminderLevel } from './reminder';
 import { parseStatusBeacon, statusBeaconKey, subscribeStatusBeacon } from './statusBeacon';
 import type { SyncProgress } from './types';
@@ -21,6 +21,7 @@ export interface EmotionBookSyncStatus {
   schemaVersion: number | null;
   progress: SyncProgress | null;
   prefs: EmotionBookPrefs;
+  now: number;
 }
 
 const CLOCK_TICK_MS = 60 * 1000;
@@ -65,20 +66,17 @@ export function useEmotionBookSyncStatus(pid: string | null): EmotionBookSyncSta
   const live = useSyncExternalStore(subscribeLive, getLiveSnapshot, getLiveSnapshot);
 
   const beacon = useMemo(() => parseStatusBeacon(beaconRaw), [beaconRaw]);
-  const prefs = useMemo(() => {
-    void prefsRaw;
-    return pid ? readPrefs(pid) : defaultPrefs();
-  }, [pid, prefsRaw]);
+  const prefs = useMemo(() => parsePrefs(prefsRaw), [prefsRaw]);
 
   useEffect(() => {
-    if (!beacon?.enrolled || (beacon.unsyncedSince === null && (live.unsyncedCount ?? 0) === 0)) {
+    if (!beacon?.enrolled) {
       return;
     }
     const timer = setInterval(() => {
       setNow(Date.now());
     }, CLOCK_TICK_MS);
     return () => clearInterval(timer);
-  }, [beacon?.enrolled, beacon?.unsyncedSince, live.unsyncedCount]);
+  }, [beacon?.enrolled]);
 
   return useMemo<EmotionBookSyncStatus>(() => {
     const enrolled = beacon?.enrolled ?? false;
@@ -100,6 +98,7 @@ export function useEmotionBookSyncStatus(pid: string | null): EmotionBookSyncSta
       schemaVersion: live.schemaVersion,
       progress: live.progress,
       prefs,
+      now,
     };
   }, [beacon, live, now, prefs]);
 }

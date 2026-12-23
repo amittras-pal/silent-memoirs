@@ -22,7 +22,8 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../../components/SessionManager';
+import { useSessionManager } from '../../../components/SessionManager';
+import { ensureFreshGoogleToken } from '../../../lib/sessionToken';
 import { useAppContext } from '../../../contexts/AppContext';
 import { computeAccountHash } from '../../../lib/devicePartition';
 import { UnauthorizedError } from '../../../lib/storage';
@@ -39,7 +40,6 @@ import {
   cancelEnrollmentNow,
   enrollLocalStoreNow,
   removeLocalStoreNow,
-  syncEmotionBookNow,
 } from '../local/syncEntry';
 import {
   formatBytes,
@@ -52,6 +52,7 @@ import { clearLiveSyncState } from '../sync/liveState';
 import { clearPrefs, writePrefs, type ReminderDays } from '../sync/prefs';
 import { clearStatusBeacon } from '../sync/statusBeacon';
 import type { BootstrapProgress } from '../sync/types';
+import { useEmotionBookManualSync } from '../sync/useEmotionBookManualSync';
 import { useEmotionBookSyncStatus } from '../sync/useEmotionBookSyncStatus';
 
 interface StorageInfo {
@@ -78,6 +79,7 @@ export function EmotionBookDeviceCard() {
   const [removeModalMode, setRemoveModalMode] = useState<'remove' | 'reset'>('remove');
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeErrorColor, setRemoveErrorColor] = useState<'yellow' | 'red'>('red');
   const [oldStoresModalOpen, setOldStoresModalOpen] = useState(false);
   const [removingOldStores, setRemovingOldStores] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -151,21 +153,29 @@ export function EmotionBookDeviceCard() {
       await refreshDeviceInfo();
     };
     void load();
+    const handleFocus = () => {
+      void refreshDeviceInfo();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleFocus);
+    }
     return () => {
       active = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleFocus);
+      }
     };
   }, [refreshDeviceInfo, status.enrolled, status.lastSyncAt]);
 
   const ensureFreshToken = useCallback(async () => {
     if (!storage) return;
-    const raw =
-      typeof localStorage !== 'undefined' ? localStorage.getItem('token_issued_at') : null;
-    const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    if (!Number.isFinite(issuedAt) || Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS) {
-      const token = await triggerRefresh(true);
-      storage.updateToken(token);
-    }
+    await ensureFreshGoogleToken(storage, triggerRefresh);
   }, [storage, triggerRefresh]);
+
+  const handleSync = useEmotionBookManualSync({
+    syncing: status.syncing,
+    onSuccess: refreshDeviceInfo,
+  });
 
   const handleEnable = async () => {
     if (!storage || !vaultManager?.identity || !userSub || !devicePartitionId) return;
@@ -249,50 +259,6 @@ export function EmotionBookDeviceCard() {
     }
   };
 
-  const handleSync = async () => {
-    if (!storage || !vaultManager?.identity || !userSub || !devicePartitionId) return;
-    try {
-      const report = await syncEmotionBookNow({
-        storage,
-        identity: vaultManager.identity,
-        pid: devicePartitionId,
-        userSub,
-        ensureFreshToken,
-        reason: 'manual',
-      });
-      notifications.show({
-        title: 'EmotionBook synced',
-        message: `Backed up ${report.uploaded.length} month(s) to Google Drive.`,
-        color: 'green',
-      });
-      await refreshDeviceInfo();
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        notifications.show({
-          title: 'Session expired',
-          message: SESSION_EXPIRED_MESSAGE,
-          color: 'red',
-        });
-        handleAuthFailure(err);
-        return;
-      }
-      if (isLockedByOtherTabError(err)) {
-        notifications.show({
-          title: 'EmotionBook is open elsewhere',
-          message:
-            'EmotionBook is open in another tab. It can only be used in one tab at a time.',
-          color: 'yellow',
-        });
-        return;
-      }
-      notifications.show({
-        title: 'Sync failed',
-        message: getSafeSyncErrorMessage(err, 'EmotionBook sync failed.'),
-        color: 'red',
-      });
-    }
-  };
-
   const handleConfirmRemove = async () => {
     if (!devicePartitionId) return;
     setRemoving(true);
@@ -317,8 +283,10 @@ export function EmotionBookDeviceCard() {
       await refreshDeviceInfo();
     } catch (err) {
       if (!mountedRef.current) return;
+      const locked = isLockedByOtherTabError(err);
+      setRemoveErrorColor(locked ? 'yellow' : 'red');
       setRemoveError(
-        isLockedByOtherTabError(err)
+        locked
           ? 'EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data.'
           : getSafeSyncErrorMessage(err, 'Failed to remove local EmotionBook data.')
       );
@@ -508,7 +476,9 @@ export function EmotionBookDeviceCard() {
           <Stack gap={4}>
             <Text size="sm">
               <Text span fw={500}>Last sync:</Text>{' '}
-              {status.lastSyncAt !== null ? formatRelativeTime(status.lastSyncAt) : 'Never'}
+              {status.lastSyncAt !== null
+                ? formatRelativeTime(status.lastSyncAt, status.now)
+                : 'Never'}
             </Text>
             {status.open && status.unsyncedCount !== null ? (
               <Text size="sm">
@@ -643,7 +613,7 @@ export function EmotionBookDeviceCard() {
             <Stack gap={2} pl="xs">
               <Text size="xs" c="dimmed">SQLite3MC version: {SQLITE3MC_VERSION}</Text>
               <Text size="xs" c="dimmed">
-                Pool name: {devicePartitionId ? `sm-eb-${devicePartitionId}` : 'Unavailable'}
+                Pool name: {devicePartitionId ? `sm-eb-${devicePartitionId.slice(0, 8)}…` : 'Unavailable'}
               </Text>
               <Text size="xs" c="dimmed">
                 Schema version: {status.schemaVersion !== null ? status.schemaVersion : 'Not open yet'}
@@ -664,6 +634,7 @@ export function EmotionBookDeviceCard() {
         unsyncedSince={status.unsyncedSince}
         removing={removing}
         error={removeError}
+        errorColor={removeErrorColor}
         mode={removeModalMode}
       />
 

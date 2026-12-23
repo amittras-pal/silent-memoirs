@@ -3,6 +3,7 @@ import { installMockBrowserEnv, type MockWindowEnv } from '../../../test/browser
 import {
   clearPrefs,
   defaultPrefs,
+  parsePrefs,
   prefsKey,
   readPrefs,
   subscribePrefs,
@@ -40,6 +41,14 @@ describe('prefs (WP-9)', () => {
 
     env.localStorage.setItem(prefsKey(pid), JSON.stringify({ v: 2, reminderDays: 7 }));
     expect(readPrefs(pid)).toEqual(defaultPrefs());
+    expect(parsePrefs(null)).toEqual(defaultPrefs());
+    expect(parsePrefs('{invalid')).toEqual(defaultPrefs());
+    expect(parsePrefs(JSON.stringify({ v: 1, reminderDays: 1, syncOnOpen: true }))).toEqual({
+      v: 1,
+      reminderDays: 1,
+      syncOnOpen: true,
+      enrollPromptDismissed: false,
+    });
   });
 
   it('writes valid patches, clears prefs, and notifies subscribers', () => {

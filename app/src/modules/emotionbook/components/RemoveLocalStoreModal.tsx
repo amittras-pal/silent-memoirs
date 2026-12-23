@@ -10,6 +10,7 @@ export interface RemoveLocalStoreModalProps {
   unsyncedSince: number | null;
   removing?: boolean;
   error?: string | null;
+  errorColor?: 'yellow' | 'red';
   mode?: 'remove' | 'reset';
 }
 
@@ -21,6 +22,7 @@ export function RemoveLocalStoreModal({
   unsyncedSince,
   removing = false,
   error = null,
+  errorColor = 'red',
   mode = 'remove',
 }: RemoveLocalStoreModalProps) {
   const isReset = mode === 'reset';
@@ -59,7 +61,7 @@ export function RemoveLocalStoreModal({
         ) : null}
 
         {error ? (
-          <Alert color="yellow">
+          <Alert color={errorColor}>
             <Text size="sm">{error}</Text>
           </Alert>
         ) : null}

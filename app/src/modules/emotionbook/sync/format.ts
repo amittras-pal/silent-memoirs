@@ -60,14 +60,18 @@ export function formatPendingUnsyncedBanner(
   sinceLabel: string
 ): string {
   if (unsyncedCount !== null && unsyncedCount > 0) {
-    return `${unsyncedCount} thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`;
+    return unsyncedCount === 1
+      ? `1 thought record change exists only on this device${sinceLabel}. Sync now to back it up.`
+      : `${unsyncedCount} thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`;
   }
   return `Pending thought record changes exist only on this device${sinceLabel}. Sync now to back them up.`;
 }
 
 export function formatPendingUnsyncedRemoval(unsyncedCount: number | null): string {
   if (unsyncedCount !== null && unsyncedCount > 0) {
-    return `${unsyncedCount} changes that aren't on Google Drive will be lost permanently.`;
+    return unsyncedCount === 1
+      ? `1 change that isn't on Google Drive will be lost permanently.`
+      : `${unsyncedCount} changes that aren't on Google Drive will be lost permanently.`;
   }
   return `Pending changes that aren't on Google Drive will be lost permanently.`;
 }

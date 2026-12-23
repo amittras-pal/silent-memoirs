@@ -25,10 +25,8 @@ import {
 } from '@tabler/icons-react';
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../components/SessionManager';
 import { useAppContext } from '../../contexts/AppContext';
 import { ROUTES } from '../../lib/routes';
-import { UnauthorizedError } from '../../lib/storage';
 import { CalendarView } from './components/CalendarView';
 import { EnableOnDeviceCard } from './components/EnableOnDeviceCard';
 import { EnrollmentProgress } from './components/EnrollmentProgress';
@@ -41,16 +39,15 @@ import { SyncReminderBanner } from './components/SyncReminderBanner';
 import { SyncStatusBar } from './components/SyncStatusBar';
 import { ThoughtRecordForm } from './components/ThoughtRecordForm';
 import { EB_LOCAL_STORE_ENABLED } from './local/engine-pin';
-import { syncEmotionBookNow } from './local/syncEntry';
 import { EmotionBookStoreProvider } from './store/EmotionBookStoreProvider';
 import { useEmotionBookStore } from './store/useEmotionBookStore';
 import {
   formatSinceDate,
   getSafeSyncErrorMessage,
   isLockedByOtherTabError,
-  SESSION_EXPIRED_MESSAGE,
 } from './sync/format';
 import { writePrefs } from './sync/prefs';
+import { useEmotionBookManualSync } from './sync/useEmotionBookManualSync';
 import { useEmotionBookSyncStatus } from './sync/useEmotionBookSyncStatus';
 import type { ThoughtRecord } from './types';
 import { useEmotionBook } from './useEmotionBook';
@@ -67,13 +64,12 @@ function readUnsupportedDismissed(): boolean {
 }
 
 function EmotionBookContent() {
-  const { storage, vaultManager, userProfile, devicePartitionId, handleAuthFailure } =
-    useAppContext();
-  const { triggerRefresh } = useSessionManager();
+  const { devicePartitionId } = useAppContext();
   const navigate = useNavigate();
   const store = useEmotionBookStore();
   const eb = useEmotionBook();
   const syncStatus = useEmotionBookSyncStatus(devicePartitionId);
+  const handleSync = useEmotionBookManualSync({ syncing: syncStatus.syncing });
 
   const [formOpened, setFormOpened] = useState(false);
   const [editRecord, setEditRecord] = useState<ThoughtRecord | undefined>(undefined);
@@ -82,6 +78,7 @@ function EmotionBookContent() {
   const [removeModalMode, setRemoveModalMode] = useState<'remove' | 'reset'>('remove');
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeErrorColor, setRemoveErrorColor] = useState<'yellow' | 'red'>('red');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const writesBlocked = store.mode === 'ready' && syncStatus.syncing;
 
@@ -98,71 +95,6 @@ function EmotionBookContent() {
       // Ignore storage errors.
     }
   }, []);
-
-  const handleSync = useCallback(async () => {
-    if (!storage || !vaultManager?.identity || !userProfile?.sub || !devicePartitionId) {
-      return;
-    }
-    if (syncStatus.syncing) return;
-
-    const ensureFreshToken = async () => {
-      const raw =
-        typeof localStorage !== 'undefined' ? localStorage.getItem('token_issued_at') : null;
-      const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
-      if (!Number.isFinite(issuedAt) || Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS) {
-        const token = await triggerRefresh(true);
-        storage.updateToken(token);
-      }
-    };
-
-    try {
-      const report = await syncEmotionBookNow({
-        storage,
-        identity: vaultManager.identity,
-        pid: devicePartitionId,
-        userSub: userProfile.sub,
-        ensureFreshToken,
-        reason: 'manual',
-      });
-      notifications.show({
-        title: 'EmotionBook synced',
-        message: `Backed up ${report.uploaded.length} month(s) to Google Drive.`,
-        color: 'green',
-      });
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        notifications.show({
-          title: 'Session expired',
-          message: SESSION_EXPIRED_MESSAGE,
-          color: 'red',
-        });
-        handleAuthFailure(err);
-        return;
-      }
-      if (isLockedByOtherTabError(err)) {
-        notifications.show({
-          title: 'EmotionBook is open elsewhere',
-          message:
-            'EmotionBook is open in another tab. It can only be used in one tab at a time.',
-          color: 'yellow',
-        });
-        return;
-      }
-      notifications.show({
-        title: 'Sync failed',
-        message: getSafeSyncErrorMessage(err, 'EmotionBook sync failed.'),
-        color: 'red',
-      });
-    }
-  }, [
-    storage,
-    vaultManager,
-    userProfile?.sub,
-    devicePartitionId,
-    syncStatus.syncing,
-    triggerRefresh,
-    handleAuthFailure,
-  ]);
 
   const handleConfirmRemove = useCallback(async () => {
     setRemoving(true);
@@ -181,8 +113,10 @@ function EmotionBookContent() {
         });
       }
     } catch (err) {
+      const locked = isLockedByOtherTabError(err);
+      setRemoveErrorColor(locked ? 'yellow' : 'red');
       setRemoveError(
-        isLockedByOtherTabError(err)
+        locked
           ? 'EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data.'
           : getSafeSyncErrorMessage(err, 'Failed to remove local EmotionBook data.')
       );
@@ -280,6 +214,7 @@ function EmotionBookContent() {
           unsyncedSince={syncStatus.unsyncedSince}
           removing={removing}
           error={removeError}
+          errorColor={removeErrorColor}
           mode={removeModalMode}
         />
       </>

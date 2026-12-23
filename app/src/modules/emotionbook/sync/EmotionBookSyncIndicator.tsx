@@ -1,95 +1,18 @@
 import { ActionIcon, Indicator, Loader, Tooltip } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import {
   IconCloudCheck,
   IconCloudExclamation,
   IconCloudUpload,
 } from '@tabler/icons-react';
-import { useCallback } from 'react';
-import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../../components/SessionManager';
 import { useAppContext } from '../../../contexts/AppContext';
-import { UnauthorizedError } from '../../../lib/storage';
-import { syncEmotionBookNow } from '../local/syncEntry';
-import {
-  formatRelativeTime,
-  formatSinceDate,
-  getSafeSyncErrorMessage,
-  isLockedByOtherTabError,
-  SESSION_EXPIRED_MESSAGE,
-} from './format';
+import { formatRelativeTime, formatSinceDate } from './format';
+import { useEmotionBookManualSync } from './useEmotionBookManualSync';
 import { useEmotionBookSyncStatus } from './useEmotionBookSyncStatus';
 
 export function EmotionBookSyncIndicator() {
-  const { storage, vaultManager, userProfile, devicePartitionId, handleAuthFailure } =
-    useAppContext();
-  const { triggerRefresh } = useSessionManager();
+  const { devicePartitionId } = useAppContext();
   const status = useEmotionBookSyncStatus(devicePartitionId);
-  const userSub = userProfile?.sub ?? null;
-
-  const handleSync = useCallback(async () => {
-    if (!storage || !vaultManager?.identity || !userSub || !devicePartitionId) {
-      return;
-    }
-    if (status.syncing) return;
-
-    const ensureFreshToken = async () => {
-      const raw =
-        typeof localStorage !== 'undefined' ? localStorage.getItem('token_issued_at') : null;
-      const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
-      if (!Number.isFinite(issuedAt) || Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS) {
-        const token = await triggerRefresh(true);
-        storage.updateToken(token);
-      }
-    };
-
-    try {
-      const report = await syncEmotionBookNow({
-        storage,
-        identity: vaultManager.identity,
-        pid: devicePartitionId,
-        userSub,
-        ensureFreshToken,
-        reason: 'manual',
-      });
-      notifications.show({
-        title: 'EmotionBook synced',
-        message: `Backed up ${report.uploaded.length} month(s) to Google Drive.`,
-        color: 'green',
-      });
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        notifications.show({
-          title: 'Session expired',
-          message: SESSION_EXPIRED_MESSAGE,
-          color: 'red',
-        });
-        handleAuthFailure(err);
-        return;
-      }
-      if (isLockedByOtherTabError(err)) {
-        notifications.show({
-          title: 'EmotionBook is open elsewhere',
-          message:
-            'EmotionBook is open in another tab. It can only be used in one tab at a time.',
-          color: 'yellow',
-        });
-        return;
-      }
-      notifications.show({
-        title: 'Sync failed',
-        message: getSafeSyncErrorMessage(err, 'EmotionBook sync failed.'),
-        color: 'red',
-      });
-    }
-  }, [
-    storage,
-    vaultManager,
-    userSub,
-    devicePartitionId,
-    status.syncing,
-    triggerRefresh,
-    handleAuthFailure,
-  ]);
+  const handleSync = useEmotionBookManualSync({ syncing: status.syncing });
 
   if (!devicePartitionId || !status.enrolled) {
     return null;
@@ -105,7 +28,7 @@ export function EmotionBookSyncIndicator() {
   } else if (status.unsyncedCount !== null && status.unsyncedCount > 0) {
     tooltipLabel = `EmotionBook: ${status.unsyncedCount} changes not backed up yet`;
   } else if (status.lastSyncAt !== null) {
-    tooltipLabel = `EmotionBook backed up ${formatRelativeTime(status.lastSyncAt)}`;
+    tooltipLabel = `EmotionBook backed up ${formatRelativeTime(status.lastSyncAt, status.now)}`;
   } else {
     tooltipLabel = 'EmotionBook backed up to Drive';
   }
@@ -140,6 +63,7 @@ export function EmotionBookSyncIndicator() {
           size="lg"
           radius="md"
           aria-label={tooltipLabel}
+          aria-busy={status.syncing}
           onClick={() => void handleSync()}
         >
           {status.syncing ? <Loader size={16} color={color} /> : <Icon size={20} stroke={1.7} />}

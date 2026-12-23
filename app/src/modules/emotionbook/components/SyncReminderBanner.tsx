@@ -10,14 +10,14 @@ export interface SyncReminderBannerProps {
 }
 
 export function SyncReminderBanner({ status, onSync }: SyncReminderBannerProps) {
-  const [warningDismissed, setWarningDismissed] = useState(false);
+  const [dismissedForSince, setDismissedForSince] = useState<number | null>(null);
 
   if (status.level === 'none' || status.level === 'info') {
     return null;
   }
 
   if (status.level === 'critical') {
-    const days = status.unsyncedSince !== null ? daysSince(status.unsyncedSince) : 7;
+    const days = status.unsyncedSince !== null ? daysSince(status.unsyncedSince, status.now) : 7;
     return (
       <Alert
         color="red"
@@ -36,7 +36,8 @@ export function SyncReminderBanner({ status, onSync }: SyncReminderBannerProps) 
     );
   }
 
-  if (warningDismissed) {
+  const warningKey = status.unsyncedSince ?? -1;
+  if (dismissedForSince === warningKey) {
     return null;
   }
 
@@ -49,7 +50,7 @@ export function SyncReminderBanner({ status, onSync }: SyncReminderBannerProps) 
       color="orange"
       icon={<IconAlertTriangle size={18} />}
       withCloseButton
-      onClose={() => setWarningDismissed(true)}
+      onClose={() => setDismissedForSince(warningKey)}
     >
       <Group justify="space-between" align="center" gap="sm" wrap="wrap">
         <Text size="sm">{message}</Text>
