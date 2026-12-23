@@ -99,7 +99,7 @@ export class GoogleDriveStorage implements StorageProvider {
     if (!res.ok) {
       if (res.status === 401) throw new UnauthorizedError();
       if (res.status === 404) return null;
-      throw new Error(`Google Drive API Error: ${res.statusText}`);
+      throw new Error(`Google Drive API Error (${res.status}): ${res.statusText}`);
     }
     return res;
   }
@@ -159,6 +159,10 @@ export class GoogleDriveStorage implements StorageProvider {
       },
       body: JSON.stringify(metadata)
     });
+    if (!res.ok) {
+      if (res.status === 401) throw new UnauthorizedError();
+      throw new Error(`Google Drive API Error (${res.status}): ${res.statusText}`);
+    }
     const data = await res.json();
     return data.id;
   }
@@ -192,38 +196,48 @@ export class GoogleDriveStorage implements StorageProvider {
 
   async uploadFile(path: string, data: Blob | Uint8Array, mimeType = 'application/octet-stream'): Promise<UploadResult> {
     const fullPath = this.getFullPath(path);
-    const existingId = await this.getFileIdByPath(fullPath);
+    const normalizedPath = this.normalizeCachePath(fullPath);
+    let existingId = await this.getFileIdByPath(fullPath);
     const parentId = await this.ensurePathFolders(fullPath);
     const filename = fullPath.split('/').pop()!;
 
-    const metadata = {
-      name: filename,
-      ...(existingId ? {} : { parents: [parentId] })
+    const performUpload = async (targetId: string | null) => {
+      const metadata = {
+        name: filename,
+        ...(targetId ? {} : { parents: [parentId] }),
+      };
+
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+      form.append('file', new Blob([data as any], { type: mimeType }));
+
+      const url = targetId
+        ? `https://www.googleapis.com/upload/drive/v3/files/${targetId}?uploadType=multipart&fields=id,md5Checksum,modifiedTime`
+        : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum,modifiedTime`;
+
+      return this.authenticatedFetch(url, {
+        method: targetId ? 'PATCH' : 'POST',
+        body: form,
+      });
     };
 
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-    form.append('file', new Blob([data as any], { type: mimeType }));
-
-    const url = existingId 
-      ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart&fields=id,md5Checksum,modifiedTime`
-      : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum,modifiedTime`;
-
-    const res = await this.authenticatedFetch(url, {
-      method: existingId ? 'PATCH' : 'POST',
-      body: form
-    });
+    let res = await performUpload(existingId);
+    if (existingId && res.status === 404) {
+      this.pathCache.delete(normalizedPath);
+      existingId = null;
+      res = await performUpload(null);
+    }
 
     if (!res.ok) {
       if (res.status === 401) throw new UnauthorizedError();
-      throw new Error('Upload failed');
+      throw new Error(`Upload failed (${res.status})`);
     }
     const responseData = (await res.json()) as {
       id: string;
       md5Checksum?: string | null;
       modifiedTime?: string;
     };
-    this.pathCache.set(this.normalizeCachePath(fullPath), responseData.id);
+    this.pathCache.set(normalizedPath, responseData.id);
     return {
       id: responseData.id,
       md5Checksum: typeof responseData.md5Checksum === 'string' ? responseData.md5Checksum : null,
@@ -262,7 +276,12 @@ export class GoogleDriveStorage implements StorageProvider {
       const res = await this.fetchAPI(
         `/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name,mimeType,modifiedTime,md5Checksum,size)&pageSize=1000${pageTokenParam}`
       );
-      if (!res) break;
+      if (!res) {
+        if (pageToken) {
+          throw new Error('Google Drive API Error (404): Directory changed during listing.');
+        }
+        break;
+      }
 
       const data = (await res.json()) as DriveListResponse;
       for (const f of data.files || []) {

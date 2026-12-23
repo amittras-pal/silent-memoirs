@@ -369,4 +369,76 @@ describe('GoogleDriveStorage (WP-2)', () => {
     await storage.downloadFile('emotionbook/2026-12.age').catch(() => {});
     expect(requests.some((r) => r.url.includes('q='))).toBe(true);
   });
+
+  it('includes HTTP status codes in errors, checks createFolder response, fails mid-pagination 404, and retries upload PATCH 404 as POST (L-01)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        const q = queryOf(url);
+
+        if (q.includes("name='silent-memoirs'")) {
+          return jsonResponse({ files: [{ id: 'root-id', mimeType: 'application/vnd.google-apps.folder' }] });
+        }
+        if (q.includes("name='emotionbook'")) {
+          return jsonResponse({ files: [{ id: 'eb-id', mimeType: 'application/vnd.google-apps.folder' }] });
+        }
+        if (url.includes('err-503')) {
+          return new Response('', { status: 503, statusText: 'Service Unavailable' });
+        }
+        if (url.includes('pageSize=1000') && !url.includes('pageToken=')) {
+          return jsonResponse({ nextPageToken: 'p2', files: [] });
+        }
+        if (url.includes('pageToken=p2')) {
+          return new Response('', { status: 404 });
+        }
+        if (q.includes("name='new-folder'")) {
+          return jsonResponse({ files: [] });
+        }
+        if (url === 'https://www.googleapis.com/drive/v3/files' && method === 'POST') {
+          return new Response('', { status: 429, statusText: 'Too Many Requests' });
+        }
+        if (q.includes("name='retry.age'")) {
+          return jsonResponse({ files: [{ id: 'stale-id', mimeType: 'application/octet-stream' }] });
+        }
+        if (url.includes('/upload/drive/v3/files/stale-id') && method === 'PATCH') {
+          return new Response('', { status: 404 });
+        }
+        if (url.includes('/upload/drive/v3/files?uploadType=multipart') && method === 'POST') {
+          return jsonResponse({ id: 'fresh-id', md5Checksum: 'm1', modifiedTime: '2026-12-23T00:00:00.000Z' });
+        }
+        if (url.includes('fail-upload')) {
+          return new Response('', { status: 403 });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      })
+    );
+
+    const storage = new GoogleDriveStorage('tok-1');
+    await expect(storage.downloadFileById('err-503')).rejects.toThrow(/\(503\)/);
+    await expect(storage.listDirectoryItems('emotionbook')).rejects.toThrow(/\(404\)/);
+    await expect(storage.uploadFile('new-folder/file.age', new Uint8Array([1]))).rejects.toThrow(/\(429\)/);
+
+    const retried = await storage.uploadFile('emotionbook/retry.age', new Uint8Array([2]));
+    expect(retried.id).toBe('fresh-id');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        const q = queryOf(String(input));
+        if (q.includes("name='silent-memoirs'")) {
+          return jsonResponse({ files: [{ id: 'root-id', mimeType: 'application/vnd.google-apps.folder' }] });
+        }
+        if (q.includes("name='emotionbook'")) {
+          return jsonResponse({ files: [{ id: 'eb-id', mimeType: 'application/vnd.google-apps.folder' }] });
+        }
+        if (q.includes("name='fail.age'")) {
+          return jsonResponse({ files: [] });
+        }
+        return new Response('', { status: 403 });
+      })
+    );
+    await expect(storage.uploadFile('emotionbook/fail.age', new Uint8Array([3]))).rejects.toThrow(/\(403\)/);
+  });
 });

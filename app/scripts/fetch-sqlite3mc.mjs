@@ -118,8 +118,13 @@ async function isCacheValid(dir) {
   return true;
 }
 
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+
 async function download(url) {
-  const response = await fetch(url, { redirect: 'follow' });
+  const response = await fetch(url, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+  });
   if (!response.ok) {
     throw new Error(
       `Failed to download ${url}: HTTP ${response.status} ${response.statusText}`,
@@ -130,23 +135,53 @@ async function download(url) {
 
 async function writeVerifiedFiles(dir, verifiedFiles) {
   await mkdir(dir, { recursive: true });
-  const tempPaths = [];
+  const staged = [];
+  const committed = [];
+  const stamp = `${process.pid}.${Date.now()}`;
   try {
     for (const [fileName, bytes] of Object.entries(verifiedFiles)) {
       const targetPath = path.join(dir, fileName);
-      const tempPath = path.join(
-        dir,
-        `.${fileName}.${process.pid}.${Date.now()}.tmp`,
-      );
+      const tempPath = path.join(dir, `.${fileName}.${stamp}.tmp`);
+      const backupPath = path.join(dir, `.${fileName}.${stamp}.bak`);
       await writeFile(tempPath, bytes);
-      tempPaths.push({ tempPath, targetPath });
+      staged.push({ tempPath, targetPath, backupPath });
     }
-    for (const { tempPath, targetPath } of tempPaths) {
-      await rename(tempPath, targetPath);
+    for (const entry of staged) {
+      let hadExisting = false;
+      try {
+        await rename(entry.targetPath, entry.backupPath);
+        hadExisting = true;
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
+      try {
+        await rename(entry.tempPath, entry.targetPath);
+        committed.push({ ...entry, hadExisting });
+      } catch (err) {
+        if (hadExisting) {
+          await rename(entry.backupPath, entry.targetPath).catch(() => {});
+        }
+        throw err;
+      }
     }
-  } catch (err) {
     await Promise.all(
-      tempPaths.map(({ tempPath }) => rm(tempPath, { force: true })),
+      committed
+        .filter((entry) => entry.hadExisting)
+        .map(({ backupPath }) => rm(backupPath, { force: true })),
+    );
+  } catch (err) {
+    for (let i = committed.length - 1; i >= 0; i--) {
+      const entry = committed[i];
+      if (entry.hadExisting) {
+        await rename(entry.backupPath, entry.targetPath).catch(() => {});
+      } else {
+        await rm(entry.targetPath, { force: true }).catch(() => {});
+      }
+    }
+    await Promise.all(
+      staged.map(({ tempPath }) => rm(tempPath, { force: true })),
     );
     throw err;
   }

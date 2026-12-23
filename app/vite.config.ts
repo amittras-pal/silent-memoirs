@@ -37,6 +37,9 @@ export default defineConfig({
       // Disable service worker registration — no offline capabilities needed
       injectRegister: null,
       selfDestroying: false,
+      workbox: {
+        globIgnores: ['vendor/sqlite3mc/**'],
+      },
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'Splash Logo.png'],
       manifest: {
         name: 'Silent Memoirs',
