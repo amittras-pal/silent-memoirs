@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import {
   ActionIcon,
+  Alert,
+  Button,
   Center,
   Group,
   Loader,
@@ -8,6 +10,7 @@ import {
   SegmentedControl,
   Select,
   Stack,
+  Text,
 } from '@mantine/core';
 import {
   IconCalendar,
@@ -17,6 +20,8 @@ import {
   IconPlus,
   IconUpload,
 } from '@tabler/icons-react';
+import { EmotionBookStoreProvider } from './store/EmotionBookStoreProvider';
+import { useEmotionBookStore } from './store/useEmotionBookStore';
 import { useEmotionBook } from './useEmotionBook';
 import { SummaryView } from './components/SummaryView';
 import { ListView } from './components/ListView';
@@ -24,7 +29,8 @@ import { ThoughtRecordForm } from './components/ThoughtRecordForm';
 import { CalendarView } from './components/CalendarView';
 import type { ThoughtRecord } from './types';
 
-export default function EmotionBookModule() {
+function EmotionBookContent() {
+  const store = useEmotionBookStore();
   const eb = useEmotionBook();
   const [formOpened, setFormOpened] = useState(false);
   const [editRecord, setEditRecord] = useState<ThoughtRecord | undefined>(undefined);
@@ -76,7 +82,48 @@ export default function EmotionBookModule() {
     [eb]
   );
 
-  if (eb.loading) {
+  if (store.mode === 'other-tab') {
+    return (
+      <Center style={{ flex: 1 }} p="md">
+        <Alert color="yellow" title="EmotionBook is open elsewhere" maw={460}>
+          <Stack gap="sm">
+            <Text size="sm">
+              {store.movedAway
+                ? 'EmotionBook moved to another tab.'
+                : 'EmotionBook is open in another tab. It can only be used in one tab at a time.'}
+            </Text>
+            <Group>
+              <Button size="xs" onClick={() => void store.takeOver()}>
+                Use it here
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      </Center>
+    );
+  }
+
+  if (store.mode === 'error') {
+    return (
+      <Center style={{ flex: 1 }} p="md">
+        <Alert color="red" title="Couldn't open local EmotionBook store" maw={460}>
+          <Stack gap="sm">
+            <Text size="sm">
+              {store.error?.message ?? 'An unexpected storage error occurred.'}
+              {store.error?.code ? ` (${store.error.code})` : ''}
+            </Text>
+            <Group>
+              <Button size="xs" variant="light" onClick={() => void store.refresh()}>
+                Retry
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      </Center>
+    );
+  }
+
+  if (store.mode === 'checking' || store.mode === 'opening' || eb.loading) {
     return (
       <Center style={{ flex: 1 }}>
         <Loader size="xl" variant="dots" />
@@ -182,5 +229,13 @@ export default function EmotionBookModule() {
         </Menu.Dropdown>
       </Menu>
     </Stack>
+  );
+}
+
+export default function EmotionBookModule() {
+  return (
+    <EmotionBookStoreProvider>
+      <EmotionBookContent />
+    </EmotionBookStoreProvider>
   );
 }

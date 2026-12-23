@@ -733,7 +733,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests deferred to WP10) |
 | WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit & browser tests deferred to WP10) |
-| WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Not started |
+| WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP7 | Device setup and first download | WP6 | 1.5–2 d | Not started |
 | WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Not started |
 | WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Not started |
@@ -1138,10 +1138,18 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
 - **Keeps the worker running across route changes.** It's a singleton; only lock, logout or removal shuts it down.
 
 **Done when**
-- [ ] With a store set up, all EmotionBook views (summary, list, calendar, year switch, create, edit, delete, import, export) work with **zero Drive calls**.
-- [ ] Navigating away and back doesn't reopen the database.
-- [ ] Lock, then unlock, then revisit reopens it.
-- [ ] Drive mode still behaves exactly as in WP4.
+- [ ] With a store set up, all EmotionBook views (summary, list, calendar, year switch, create, edit, delete, import, export) work with **zero Drive calls**. *(Implemented; manual & WP10 automated checks pending.)*
+- [ ] Navigating away and back doesn't reopen the database. *(Implemented via `dbClient.isOpen && dbClient.pid === devicePartitionId` fast path; manual check pending.)*
+- [ ] Lock, then unlock, then revisit reopens it. *(Implemented — `VAULT_LOCKED_EVENT` shuts down `dbClient`; manual check pending.)*
+- [ ] Drive mode still behaves exactly as in WP4. *(Implemented; manual check pending.)*
+
+**Notes (2026-12-23)**
+- `LocalEmotionBookRepository` accepts optional `{ client, now, onMutated }` so WP9 can wire `statusBeacon.markUnsynced(pid, at)` without introducing a dependency on `sync/statusBeacon.ts` in WP6. `importAll` mirrors `DriveEmotionBookRepository`'s validation and legacy emotion-selection preservation, skips the worker call if no valid rows remain, and only invokes `onMutated` when `imported > 0` (and `remove` only when `deleted` is `true`).
+- `EmotionBookStoreContext` and `useEmotionBookStore()` live in `store/useEmotionBookStore.ts` to keep `store/EmotionBookStoreProvider.tsx` compliant with `react-refresh/only-export-components`.
+- `EmotionBookStoreProvider` derives `'unsupported'` and already-open `'ready'` states synchronously (no flash, no synchronous `setState` in `useEffect`), deduplicates in-flight `openLocalStore` calls per `pid` (React 19 StrictMode safe), never shuts down `dbClient` on route unmount, handles `onMovedAway` and `takeOver()`, and exposes stubbed `enroll` / `cancelEnroll` / `removeFromDevice` hooks for WP7 and WP9. WP7 will plug `bootstrap_state` resume into the `'opening'` flow, and WP9 will wire `statusBeacon` (including the data-cleared notice).
+- `useEmotionBook` consumes `repository` from `useEmotionBookStore()`, reports `DbClientError` via toast + error code only (never record content), and clears `loading` on error.
+- `index.tsx` wraps `<EmotionBookContent />` in `<EmotionBookStoreProvider>` and renders minimal Mantine `<Alert>` fallbacks for `'other-tab'` ("Use it here") and `'error'` ("Retry") until WP9 replaces them with dedicated notice components.
+- `npm run build` (`tsc -b && vite build`) exited 0 and emitted `dist/assets/db.worker-B-2IGgwc.js` (19.28 kB) cleanly as a separate module worker chunk; `npx eslint` on all touched WP6 files exited 0 with zero errors or warnings.
 
 #### WP7 — Device setup and first download
 **Goal:** opt-in setup that safely downloads everything from Drive and can be resumed.  

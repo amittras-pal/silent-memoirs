@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useAppContext } from '../../contexts/AppContext';
-import { createGoogleDriveGateway } from './data/driveGateway';
-import { DriveEmotionBookRepository } from './data/driveRepository';
+import { DbClientError } from './local/dbClient';
+import { useEmotionBookStore } from './store/useEmotionBookStore';
 import type { ThoughtRecord } from './types';
 
 interface State {
@@ -62,7 +62,8 @@ function reducer(state: State, action: Action): State {
 }
 
 export function useEmotionBook() {
-  const { storage, vaultManager, handleAuthFailure } = useAppContext();
+  const { handleAuthFailure } = useAppContext();
+  const { repository } = useEmotionBookStore();
 
   const [state, dispatch] = useReducer(reducer, {
     records: [],
@@ -76,13 +77,17 @@ export function useEmotionBook() {
     selectedDay: null,
   });
 
-  const repository = useMemo(() => {
-    if (!storage || !vaultManager?.identity) return null;
-    return new DriveEmotionBookRepository(
-      createGoogleDriveGateway(storage),
-      vaultManager.identity
-    );
-  }, [storage, vaultManager]);
+  const handleError = useCallback(
+    (err: unknown) => {
+      if (err instanceof DbClientError) {
+        console.error(`EmotionBook local storage error (${err.code})`);
+        notifications.show({ title: 'Storage error', message: err.message, color: 'red' });
+        return;
+      }
+      handleAuthFailure(err);
+    },
+    [handleAuthFailure]
+  );
 
   const loadYear = useCallback(
     async (year: string) => {
@@ -92,10 +97,11 @@ export function useEmotionBook() {
         const records = await repository.loadYear(year);
         dispatch({ type: 'SET_RECORDS', records, year });
       } catch (err) {
-        handleAuthFailure(err);
+        dispatch({ type: 'SET_LOADING', loading: false });
+        handleError(err);
       }
     },
-    [repository, handleAuthFailure]
+    [repository, handleError]
   );
 
   // Initial load
@@ -114,13 +120,16 @@ export function useEmotionBook() {
         if (cancelled) return;
         dispatch({ type: 'SET_RECORDS', records, year: activeYear });
       } catch (err) {
-        if (!cancelled) handleAuthFailure(err);
+        if (!cancelled) {
+          dispatch({ type: 'SET_LOADING', loading: false });
+          handleError(err);
+        }
       }
     };
 
     init();
     return () => { cancelled = true; };
-  }, [repository, handleAuthFailure]);
+  }, [repository, handleError]);
 
   const createRecord = useCallback(
     async (data: Omit<ThoughtRecord, 'id'>) => {
@@ -141,10 +150,10 @@ export function useEmotionBook() {
 
         notifications.show({ title: 'Saved', message: 'Thought record created.', color: 'green' });
       } catch (err) {
-        handleAuthFailure(err);
+        handleError(err);
       }
     },
-    [repository, state.availableYears, state.activeYear, state.records, handleAuthFailure]
+    [repository, state.availableYears, state.activeYear, state.records, handleError]
   );
 
   const updateRecord = useCallback(
@@ -169,10 +178,10 @@ export function useEmotionBook() {
 
         notifications.show({ title: 'Updated', message: 'Thought record updated.', color: 'green' });
       } catch (err) {
-        handleAuthFailure(err);
+        handleError(err);
       }
     },
-    [repository, state.availableYears, state.activeYear, state.records, handleAuthFailure]
+    [repository, state.availableYears, state.activeYear, state.records, handleError]
   );
 
   const deleteRecord = useCallback(
@@ -187,10 +196,10 @@ export function useEmotionBook() {
         dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
         notifications.show({ title: 'Deleted', message: 'Thought record deleted.', color: 'orange' });
       } catch (err) {
-        handleAuthFailure(err);
+        handleError(err);
       }
     },
-    [repository, state.activeYear, state.records, handleAuthFailure]
+    [repository, state.activeYear, state.records, handleError]
   );
 
   const exportRecords = useCallback(async () => {
@@ -206,9 +215,9 @@ export function useEmotionBook() {
       URL.revokeObjectURL(url);
       notifications.show({ title: 'Exported', message: 'All records exported.', color: 'green' });
     } catch (err) {
-      handleAuthFailure(err);
+      handleError(err);
     }
-  }, [repository, handleAuthFailure]);
+  }, [repository, handleError]);
 
   const importRecords = useCallback(
     async (file: File) => {
@@ -240,10 +249,10 @@ export function useEmotionBook() {
         const records = await repository.loadYear(state.activeYear);
         dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
       } catch (err) {
-        handleAuthFailure(err);
+        handleError(err);
       }
     },
-    [repository, state.activeYear, handleAuthFailure]
+    [repository, state.activeYear, handleError]
   );
 
   // Computed values
