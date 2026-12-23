@@ -1,0 +1,1 @@
+var e=`sm:vault-locked`,t=`sm:app-logout`;function n(e){typeof window>`u`||window.dispatchEvent(new Event(e))}export{e as n,n as r,t};

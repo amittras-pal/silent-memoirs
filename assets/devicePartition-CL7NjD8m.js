@@ -1,0 +1,1 @@
+async function e(e){let t=await crypto.subtle.digest(`SHA-256`,new TextEncoder().encode(e));return Array.from(new Uint8Array(t),e=>e.toString(16).padStart(2,`0`)).join(``)}async function t(t,n){return(await e(`sm/v1|${t}|${n.trim()}`)).slice(0,32)}async function n(t){return e(`sm/account|${t}`)}export{t as n,n as t};
