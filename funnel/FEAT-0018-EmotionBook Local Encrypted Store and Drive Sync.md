@@ -736,7 +736,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP7 | Device setup and first download | WP6 | 1.5–2 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
 | WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
-| WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Not started |
+| WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
 | WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Not started |
 | WP11 | Docs and release | all | 0.5 d | Not started |
 | | **Total** | | **≈ 22–28 days (4.5–5.5 weeks)** | |
@@ -1270,11 +1270,19 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
    - If another tab owns the store, ask the user to close it or take over first.
 
 **Done when**
-- [ ] Every string in §6.3 appears in the right place.
-- [ ] Reminder levels change at the documented thresholds (checked with a fake clock in unit tests and by editing the status record by hand).
-- [ ] The header indicator appears only on set-up devices, and loads no WASM until clicked.
-- [ ] All three logout variants work, including "Sync and log out" failing.
-- [ ] After removal, `/sm/<pid>/` no longer exists in OPFS.
+- [ ] Every string in §6.3 appears in the right place. *(Implemented across `EnableOnDeviceCard`, `EnrollmentProgress`, `SyncStatusBar`, `SyncReminderBanner`, `EmotionBookSyncIndicator`, `OtherTabNotice`, `StoreErrorNotice`, `RemoveLocalStoreModal`, `EmotionBookDeviceCard`, `index.tsx`, and `ProtectedLayout.tsx`; manual review pending.)*
+- [ ] Reminder levels change at the documented thresholds (checked with a fake clock in unit tests and by editing the status record by hand). *(Implemented in pure `sync/reminder.ts`; Vitest tests deferred to WP10.)*
+- [ ] The header indicator appears only on set-up devices, and loads no WASM until clicked. *(Implemented via `useEmotionBookSyncStatus` + dynamic imports in `syncEntry.ts`; manual/bundle check pending.)*
+- [ ] All three logout variants work, including "Sync and log out" failing. *(Implemented in `ProtectedLayout.tsx`; manual check pending.)*
+- [ ] After removal, `/sm/<pid>/` no longer exists in OPFS. *(Implemented via `removeLocalStoreData` / `removeLocalStoreNow` with Web Lock guard; Playwright/manual check pending.)*
+
+**Notes (2026-12-23)**
+- Added `sync/reminder.ts` (pure threshold logic), `sync/format.ts` (`dayjs` + `relativeTime`, byte formatting, lock/safe error helpers without importing `dbClient.ts`), `sync/useEmotionBookSyncStatus.ts` (`useSyncExternalStore` over `statusBeacon`, `prefs`, and `liveState` with 60 s reminder-level tick), and `sync/EmotionBookSyncIndicator.tsx`.
+- Added `components/SyncStatusBar.tsx`, `components/SyncReminderBanner.tsx` (warning dismissible for session, critical non-dismissible), `components/OtherTabNotice.tsx`, `components/StoreErrorNotice.tsx` (`WRONG_KEY` / `QUOTA` estimate / `CIPHER_MISSING` / retry), and shared `components/RemoveLocalStoreModal.tsx`.
+- Added lightweight `settings/EmotionBookDeviceCard.tsx` (status, persistence, origin estimate, last sync, unsynced count when open, reminder days & sync-on-open preferences, Enable/Sync/Remove actions, same-account `Remove old stores` with Web Lock check, and Diagnostics expander) rendered from `modules/settings/index.tsx`.
+- Updated `EmotionBookStoreProvider` to detect browser-cleared stores (`enrolled` beacon with missing `meta.json`), wire `LocalEmotionBookRepository.onMutated` to `markUnsynced` + live unsynced count refresh, and implement `removeFromDevice`.
+- Updated `ProtectedLayout.tsx` to render `<EmotionBookSyncIndicator />` before `<SessionTimerWidget />`, trigger optional background sync-on-open once per unlock (≥ 24 h stale), and implement all three logout dialog variants plus the removal link.
+- Left unused `LogoutButton.tsx` untouched per WP9 step 6.
 
 #### WP10 — Test setup and tests
 **Goal:** automated coverage for the pure logic and the browser-only parts (worker, OPFS).  

@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -12,48 +11,157 @@ import {
   Stack,
   Text,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import {
+  IconAlertTriangle,
   IconCalendar,
   IconChartBar,
   IconDownload,
+  IconInfoCircle,
   IconList,
   IconPlus,
   IconUpload,
 } from '@tabler/icons-react';
+import { useCallback, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { SESSION_REFRESH_TARGET_MS, useSessionManager } from '../../components/SessionManager';
 import { useAppContext } from '../../contexts/AppContext';
-import { EB_LOCAL_STORE_ENABLED } from './local/engine-pin';
-import { readPrefs, subscribePrefs, writePrefs } from './sync/prefs';
-import { EmotionBookStoreProvider } from './store/EmotionBookStoreProvider';
-import { useEmotionBookStore } from './store/useEmotionBookStore';
-import { useEmotionBook } from './useEmotionBook';
-import { SummaryView } from './components/SummaryView';
-import { ListView } from './components/ListView';
-import { ThoughtRecordForm } from './components/ThoughtRecordForm';
+import { ROUTES } from '../../lib/routes';
 import { CalendarView } from './components/CalendarView';
 import { EnableOnDeviceCard } from './components/EnableOnDeviceCard';
 import { EnrollmentProgress } from './components/EnrollmentProgress';
+import { ListView } from './components/ListView';
+import { OtherTabNotice } from './components/OtherTabNotice';
+import { RemoveLocalStoreModal } from './components/RemoveLocalStoreModal';
+import { StoreErrorNotice } from './components/StoreErrorNotice';
+import { SummaryView } from './components/SummaryView';
+import { SyncReminderBanner } from './components/SyncReminderBanner';
+import { SyncStatusBar } from './components/SyncStatusBar';
+import { ThoughtRecordForm } from './components/ThoughtRecordForm';
+import { EB_LOCAL_STORE_ENABLED } from './local/engine-pin';
+import { syncEmotionBookNow } from './local/syncEntry';
+import { EmotionBookStoreProvider } from './store/EmotionBookStoreProvider';
+import { useEmotionBookStore } from './store/useEmotionBookStore';
+import {
+  formatSinceDate,
+  getSafeSyncErrorMessage,
+  isLockedByOtherTabError,
+} from './sync/format';
+import { writePrefs } from './sync/prefs';
+import { useEmotionBookSyncStatus } from './sync/useEmotionBookSyncStatus';
 import type { ThoughtRecord } from './types';
+import { useEmotionBook } from './useEmotionBook';
+
+const UNSUPPORTED_DISMISSED_KEY = 'sm:eb:unsupported-dismissed';
+
+function readUnsupportedDismissed(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(UNSUPPORTED_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function EmotionBookContent() {
-  const { devicePartitionId } = useAppContext();
+  const { storage, vaultManager, userProfile, devicePartitionId } = useAppContext();
+  const { triggerRefresh } = useSessionManager();
+  const navigate = useNavigate();
   const store = useEmotionBookStore();
   const eb = useEmotionBook();
+  const syncStatus = useEmotionBookSyncStatus(devicePartitionId);
+
   const [formOpened, setFormOpened] = useState(false);
   const [editRecord, setEditRecord] = useState<ThoughtRecord | undefined>(undefined);
+  const [unsupportedDismissed, setUnsupportedDismissed] = useState(readUnsupportedDismissed);
+  const [removeModalOpen, setRemoveModalOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [prefsVersion, setPrefsVersion] = useState(0);
 
-  useEffect(() => {
-    if (!devicePartitionId) return;
-    return subscribePrefs(devicePartitionId, () => setPrefsVersion((v) => v + 1));
-  }, [devicePartitionId]);
-
-  void prefsVersion;
-  const prefs = devicePartitionId ? readPrefs(devicePartitionId) : null;
   const handleDismissEnrollPrompt = useCallback(() => {
     if (!devicePartitionId) return;
     writePrefs(devicePartitionId, { enrollPromptDismissed: true });
   }, [devicePartitionId]);
+
+  const handleDismissUnsupported = useCallback(() => {
+    setUnsupportedDismissed(true);
+    try {
+      localStorage.setItem(UNSUPPORTED_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage errors.
+    }
+  }, []);
+
+  const handleSync = useCallback(async () => {
+    if (!storage || !vaultManager?.identity || !userProfile?.sub || !devicePartitionId) {
+      return;
+    }
+    if (syncStatus.syncing) return;
+
+    const ensureFreshToken = async () => {
+      const raw =
+        typeof localStorage !== 'undefined' ? localStorage.getItem('token_issued_at') : null;
+      const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
+      if (!Number.isFinite(issuedAt) || Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS) {
+        const token = await triggerRefresh(true);
+        storage.updateToken(token);
+      }
+    };
+
+    try {
+      const report = await syncEmotionBookNow({
+        storage,
+        identity: vaultManager.identity,
+        pid: devicePartitionId,
+        userSub: userProfile.sub,
+        ensureFreshToken,
+        reason: 'manual',
+      });
+      notifications.show({
+        title: 'EmotionBook synced',
+        message: `Backed up ${report.uploaded.length} month(s) to Google Drive.`,
+        color: 'green',
+      });
+    } catch (err) {
+      if (isLockedByOtherTabError(err)) {
+        notifications.show({
+          title: 'EmotionBook is open elsewhere',
+          message:
+            'EmotionBook is open in another tab. It can only be used in one tab at a time.',
+          color: 'yellow',
+        });
+        return;
+      }
+      notifications.show({
+        title: 'Sync failed',
+        message: getSafeSyncErrorMessage(err, 'EmotionBook sync failed.'),
+        color: 'red',
+      });
+    }
+  }, [storage, vaultManager, userProfile?.sub, devicePartitionId, syncStatus.syncing, triggerRefresh]);
+
+  const handleConfirmRemove = useCallback(async () => {
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await store.removeFromDevice();
+      setRemoveModalOpen(false);
+      notifications.show({
+        title: 'Removed',
+        message: 'EmotionBook local copy removed from this device.',
+        color: 'gray',
+      });
+    } catch (err) {
+      setRemoveError(
+        isLockedByOtherTabError(err)
+          ? 'EmotionBook is open in another tab. Close it or take over before removing local data.'
+          : getSafeSyncErrorMessage(err, 'Failed to remove local EmotionBook data.')
+      );
+    } finally {
+      setRemoving(false);
+    }
+  }, [store]);
 
   const handleNewRecord = useCallback(() => {
     setEditRecord(undefined);
@@ -103,42 +211,35 @@ function EmotionBookContent() {
 
   if (store.mode === 'other-tab') {
     return (
-      <Center style={{ flex: 1 }} p="md">
-        <Alert color="yellow" title="EmotionBook is open elsewhere" maw={460}>
-          <Stack gap="sm">
-            <Text size="sm">
-              {store.movedAway
-                ? 'EmotionBook moved to another tab.'
-                : 'EmotionBook is open in another tab. It can only be used in one tab at a time.'}
-            </Text>
-            <Group>
-              <Button size="xs" onClick={() => void store.takeOver()}>
-                Use it here
-              </Button>
-            </Group>
-          </Stack>
-        </Alert>
-      </Center>
+      <OtherTabNotice
+        movedAway={store.movedAway}
+        onTakeOver={() => void store.takeOver()}
+      />
     );
   }
 
   if (store.mode === 'error') {
     return (
-      <Center style={{ flex: 1 }} p="md">
-        <Alert color="red" title="Couldn't open local EmotionBook store" maw={460}>
-          <Stack gap="sm">
-            <Text size="sm">
-              {store.error?.message ?? 'An unexpected storage error occurred.'}
-              {store.error?.code ? ` (${store.error.code})` : ''}
-            </Text>
-            <Group>
-              <Button size="xs" variant="light" onClick={() => void store.refresh()}>
-                Retry
-              </Button>
-            </Group>
-          </Stack>
-        </Alert>
-      </Center>
+      <>
+        <StoreErrorNotice
+          error={store.error}
+          onRetry={() => void store.refresh()}
+          onRequestRemove={() => {
+            setRemoveError(null);
+            setRemoveModalOpen(true);
+          }}
+          onCancel={() => navigate(ROUTES.editor)}
+        />
+        <RemoveLocalStoreModal
+          opened={removeModalOpen}
+          onClose={() => setRemoveModalOpen(false)}
+          onConfirm={() => void handleConfirmRemove()}
+          unsyncedCount={syncStatus.unsyncedCount}
+          unsyncedSince={syncStatus.unsyncedSince}
+          removing={removing}
+          error={removeError}
+        />
+      </>
     );
   }
 
@@ -162,40 +263,127 @@ function EmotionBookContent() {
     );
   }
 
-  const yearOptions = eb.availableYears.length > 0
-    ? eb.availableYears.map((y) => ({ value: y, label: y }))
-    : [{ value: String(new Date().getFullYear()), label: String(new Date().getFullYear()) }];
+  const yearOptions =
+    eb.availableYears.length > 0
+      ? eb.availableYears.map((y) => ({ value: y, label: y }))
+      : [{ value: String(new Date().getFullYear()), label: String(new Date().getFullYear()) }];
 
   return (
     <Stack gap="md" p="md" style={{ flex: 1, overflow: 'auto', position: 'relative' }}>
+      {store.mode === 'unsupported' && !unsupportedDismissed ? (
+        <Alert
+          color="blue"
+          icon={<IconInfoCircle size={18} />}
+          withCloseButton
+          onClose={handleDismissUnsupported}
+        >
+          <Text size="sm">
+            This browser can&apos;t keep EmotionBook on the device (for example in a private window). EmotionBook saves directly to Google Drive here.
+          </Text>
+        </Alert>
+      ) : null}
+
+      {store.dataCleared ? (
+        <Alert color="orange" icon={<IconAlertTriangle size={18} />}>
+          <Stack gap="xs">
+            <Text size="sm">
+              {store.dataCleared.unsyncedSince !== null
+                ? `The EmotionBook copy on this device is no longer available — the browser removed it. Changes not synced since ${formatSinceDate(store.dataCleared.unsyncedSince)} couldn't be recovered.`
+                : 'The EmotionBook copy on this device is no longer available — the browser removed it.'}
+            </Text>
+            <Group gap="xs">
+              {EB_LOCAL_STORE_ENABLED ? (
+                <Button
+                  size="xs"
+                  onClick={() => {
+                    store.dismissDataCleared();
+                    void store.enroll();
+                  }}
+                >
+                  Set up again
+                </Button>
+              ) : null}
+              <Button size="xs" variant="default" onClick={store.dismissDataCleared}>
+                Dismiss
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      ) : null}
+
+      {store.persistDenied ? (
+        <Alert
+          color="yellow"
+          icon={<IconAlertTriangle size={18} />}
+          withCloseButton
+          onClose={store.dismissPersistDenied}
+        >
+          <Text size="sm">
+            Your browser may clear stored data without asking (for example in private windows). Sync often, or install the app to your home screen.
+          </Text>
+        </Alert>
+      ) : null}
+
       {store.mode === 'not-enrolled' &&
       EB_LOCAL_STORE_ENABLED &&
-      !prefs?.enrollPromptDismissed ? (
+      !syncStatus.prefs.enrollPromptDismissed &&
+      !store.dataCleared ? (
         <EnableOnDeviceCard
           onEnable={() => void store.enroll()}
           onDismiss={handleDismissEnrollPrompt}
         />
       ) : null}
 
+      {store.mode === 'ready' ? (
+        <SyncReminderBanner status={syncStatus} onSync={() => void handleSync()} />
+      ) : null}
+
       {/* Toolbar */}
-      <Group gap="sm">
-        <SegmentedControl
-          size="xs"
-          data={[
-            { value: 'summary', label: <Center style={{ width: 14, height: 14 }}><IconChartBar size={14} /></Center> },
-            { value: 'list', label: <Center style={{ width: 14, height: 14 }}><IconList size={14} /></Center> },
-            { value: 'calendar', label: <Center style={{ width: 14, height: 14 }}><IconCalendar size={14} /></Center> },
-          ]}
-          value={eb.viewMode}
-          onChange={(v) => eb.setViewMode(v as 'summary' | 'list' | 'calendar')}
-        />
-        <Select
-          size="xs"
-          data={yearOptions}
-          value={eb.activeYear}
-          onChange={(v) => v && eb.loadYear(v)}
-          w={90}
-        />
+      <Group gap="sm" justify="space-between" wrap="wrap">
+        <Group gap="sm">
+          <SegmentedControl
+            size="xs"
+            data={[
+              {
+                value: 'summary',
+                label: (
+                  <Center style={{ width: 14, height: 14 }}>
+                    <IconChartBar size={14} />
+                  </Center>
+                ),
+              },
+              {
+                value: 'list',
+                label: (
+                  <Center style={{ width: 14, height: 14 }}>
+                    <IconList size={14} />
+                  </Center>
+                ),
+              },
+              {
+                value: 'calendar',
+                label: (
+                  <Center style={{ width: 14, height: 14 }}>
+                    <IconCalendar size={14} />
+                  </Center>
+                ),
+              },
+            ]}
+            value={eb.viewMode}
+            onChange={(v) => eb.setViewMode(v as 'summary' | 'list' | 'calendar')}
+          />
+          <Select
+            size="xs"
+            data={yearOptions}
+            value={eb.activeYear}
+            onChange={(v) => v && eb.loadYear(v)}
+            w={90}
+          />
+        </Group>
+
+        {store.mode === 'ready' ? (
+          <SyncStatusBar status={syncStatus} onSync={() => void handleSync()} />
+        ) : null}
       </Group>
 
       {/* Content */}

@@ -17,15 +17,16 @@ import { LocalEmotionBookRepository } from '../data/localRepository';
 import type { EmotionBookRepository } from '../data/repository';
 import { bootstrapLocalStore } from '../local/bootstrap';
 import { dbClient, DbClientError } from '../local/dbClient';
-import { cancelEnrollment, enrollLocalStore } from '../local/enrollment';
+import { cancelEnrollment, enrollLocalStore, removeLocalStoreData } from '../local/enrollment';
 import { deriveDbKey } from '../local/keys';
 import { openLocalStore, type OpenLocalStoreResult } from '../local/openLocalStore';
 import { hasLocalStore, isLocalStoreSupported } from '../local/presence';
 import { setLiveSyncState } from '../sync/liveState';
-import { readStatusBeacon, writeStatusBeacon } from '../sync/statusBeacon';
+import { clearStatusBeacon, markUnsynced, readStatusBeacon, writeStatusBeacon } from '../sync/statusBeacon';
 import type { BootstrapProgress } from '../sync/types';
 import {
   EmotionBookStoreContext,
+  type DataClearedInfo,
   type EmotionBookStoreValue,
   type StoreError,
   type StoreMode,
@@ -78,6 +79,7 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [enrollProgress, setEnrollProgress] = useState<BootstrapProgress | null>(null);
   const [persistDenied, setPersistDenied] = useState(false);
+  const [dataCleared, setDataCleared] = useState<DataClearedInfo | null>(null);
   const [resolved, setResolved] = useState<ResolvedStoreState>(() => ({
     key: devicePartitionId,
     mode:
@@ -132,10 +134,23 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
     return new DriveEmotionBookRepository(gateway, identity);
   }, [gateway, identity]);
 
-  // WP9 will pass statusBeacon.markUnsynced(pid, at) via onMutated here.
   const localRepository = useMemo(() => {
-    return new LocalEmotionBookRepository({ client: dbClient });
-  }, []);
+    return new LocalEmotionBookRepository({
+      client: dbClient,
+      onMutated: (at) => {
+        if (!devicePartitionId) return;
+        markUnsynced(devicePartitionId, at);
+        void dbClient
+          .call({ kind: 'getSyncSummary' })
+          .then((summary) => {
+            setLiveSyncState(devicePartitionId, { unsyncedCount: summary.unsyncedCount });
+          })
+          .catch(() => {
+            // Ignore if worker shut down mid-refresh.
+          });
+      },
+    });
+  }, [devicePartitionId]);
 
   const alreadyOpenForPid =
     Boolean(devicePartitionId) &&
@@ -182,6 +197,11 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
         if (cancelled || runId !== runIdRef.current) return;
 
         if (!exists) {
+          const beacon = readStatusBeacon(devicePartitionId);
+          if (beacon?.enrolled) {
+            setDataCleared({ unsyncedSince: beacon.unsyncedSince });
+            clearStatusBeacon(devicePartitionId);
+          }
           setResolved({
             key: devicePartitionId,
             mode: 'not-enrolled',
@@ -440,6 +460,7 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
       if (!mountedRef.current || runId !== runIdRef.current) return;
 
       setPersistDenied(!result.persisted);
+      setDataCleared(null);
       setEnrollProgress(null);
       setResolved({
         key: devicePartitionId,
@@ -526,9 +547,25 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
     setPersistDenied(false);
   }, []);
 
-  const removeFromDevice = useCallback(async () => {
-    throw new Error('Local store removal is implemented in WP9.');
+  const dismissDataCleared = useCallback(() => {
+    setDataCleared(null);
   }, []);
+
+  const removeFromDevice = useCallback(async () => {
+    if (!devicePartitionId) return;
+    runIdRef.current++;
+    await removeLocalStoreData(devicePartitionId, dbClient);
+    if (!mountedRef.current) return;
+    setEnrollProgress(null);
+    setPersistDenied(false);
+    setDataCleared(null);
+    setResolved({
+      key: devicePartitionId,
+      mode: 'not-enrolled',
+      error: null,
+      movedAway: false,
+    });
+  }, [devicePartitionId]);
 
   let mode: StoreMode;
   let error: StoreError | null = null;
@@ -562,7 +599,9 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
       movedAway,
       enrollProgress,
       persistDenied,
+      dataCleared,
       dismissPersistDenied,
+      dismissDataCleared,
       enroll,
       cancelEnroll,
       takeOver,
@@ -576,7 +615,9 @@ export function EmotionBookStoreProvider({ children }: { children: ReactNode }) 
       movedAway,
       enrollProgress,
       persistDenied,
+      dataCleared,
       dismissPersistDenied,
+      dismissDataCleared,
       enroll,
       cancelEnroll,
       takeOver,

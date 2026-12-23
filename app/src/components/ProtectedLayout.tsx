@@ -1,5 +1,7 @@
 import {
   ActionIcon,
+  Alert,
+  Anchor,
   AppShell,
   Avatar,
   Box,
@@ -32,7 +34,7 @@ import {
   IconSun,
   IconUser,
 } from "@tabler/icons-react";
-import { Suspense, useEffect, useMemo } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import logoDark from "../assets/logo-dark.svg";
@@ -42,8 +44,22 @@ import { useAppContext } from "../contexts/AppContext";
 import { IDLE_EXPORT_STATE } from "../lib/export/exportTypes";
 import { cancelExport } from "../lib/export/pdfExport";
 import { ROUTES } from "../lib/routes";
+import { RemoveLocalStoreModal } from "../modules/emotionbook/components/RemoveLocalStoreModal";
+import { removeLocalStoreNow, syncEmotionBookNow } from "../modules/emotionbook/local/syncEntry";
+import { EmotionBookSyncIndicator } from "../modules/emotionbook/sync/EmotionBookSyncIndicator";
+import {
+  formatSinceDate,
+  getSafeSyncErrorMessage,
+  isLockedByOtherTabError,
+} from "../modules/emotionbook/sync/format";
+import { readPrefs } from "../modules/emotionbook/sync/prefs";
+import { readStatusBeacon } from "../modules/emotionbook/sync/statusBeacon";
+import { useEmotionBookSyncStatus } from "../modules/emotionbook/sync/useEmotionBookSyncStatus";
 import { ExportProgressIndicator } from "./ExportProgressIndicator";
+import { SESSION_REFRESH_TARGET_MS, useSessionManager } from "./SessionManager";
 import { SessionTimerWidget } from "./SessionTimerWidget";
+
+const SYNC_ON_OPEN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export function ProtectedLayout() {
   const {
@@ -58,19 +74,149 @@ export function ProtectedLayout() {
     confirmDiscardChanges,
     discardStagedForEntry,
     userProfile,
+    devicePartitionId,
     exportJobState,
     setExportJobState,
     isExportRunning,
   } = useAppContext();
+  const { triggerRefresh } = useSessionManager();
+  const ebStatus = useEmotionBookSyncStatus(devicePartitionId);
 
   const [opened, { toggle, close }] = useDisclosure();
   const [
     logoutModalOpened,
     { open: openLogoutModal, close: closeLogoutModal },
   ] = useDisclosure(false);
+  const [logoutSyncing, setLogoutSyncing] = useState(false);
+  const [logoutSyncError, setLogoutSyncError] = useState<string | null>(null);
+  const [removeModalOpen, setRemoveModalOpen] = useState(false);
+  const [removingStore, setRemovingStore] = useState(false);
+  const [removeStoreError, setRemoveStoreError] = useState<string | null>(null);
+  const syncOnOpenAttemptedRef = useRef<string | null>(null);
   const { colorScheme, toggleColorScheme } = useMantineColorScheme();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const ensureFreshToken = useCallback(async () => {
+    if (!storage) return;
+    const raw =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem("token_issued_at")
+        : null;
+    const issuedAt = raw ? Number.parseInt(raw, 10) : Number.NaN;
+    if (
+      !Number.isFinite(issuedAt) ||
+      Date.now() - issuedAt >= SESSION_REFRESH_TARGET_MS
+    ) {
+      const token = await triggerRefresh(true);
+      storage.updateToken(token);
+    }
+  }, [storage, triggerRefresh]);
+
+  // Optional sync on app open (off by default; runs once per unlock when last sync >= 24 h ago).
+  useEffect(() => {
+    const identity = vaultManager?.identity;
+    const userSub = userProfile?.sub;
+    if (!storage || !identity || !userSub || !devicePartitionId) {
+      if (!devicePartitionId) {
+        syncOnOpenAttemptedRef.current = null;
+      }
+      return;
+    }
+    if (syncOnOpenAttemptedRef.current === devicePartitionId) {
+      return;
+    }
+    syncOnOpenAttemptedRef.current = devicePartitionId;
+
+    const beacon = readStatusBeacon(devicePartitionId);
+    const prefs = readPrefs(devicePartitionId);
+    if (!beacon?.enrolled || !prefs.syncOnOpen) {
+      return;
+    }
+    const isDue =
+      beacon.lastSyncAt === null ||
+      Date.now() - beacon.lastSyncAt >= SYNC_ON_OPEN_INTERVAL_MS;
+    if (!isDue) {
+      return;
+    }
+
+    void syncEmotionBookNow({
+      storage,
+      identity,
+      pid: devicePartitionId,
+      userSub,
+      ensureFreshToken,
+      reason: "app-open",
+    }).catch((err: unknown) => {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String(err.code)
+          : "SYNC_ERROR";
+      console.warn(`EmotionBook sync-on-open skipped (${code}).`);
+    });
+  }, [storage, vaultManager, userProfile?.sub, devicePartitionId, ensureFreshToken]);
+
+  const handleCloseLogoutModal = () => {
+    if (logoutSyncing) return;
+    setLogoutSyncError(null);
+    closeLogoutModal();
+  };
+
+  const handleSyncAndLogout = async () => {
+    if (
+      !storage ||
+      !vaultManager?.identity ||
+      !userProfile?.sub ||
+      !devicePartitionId
+    ) {
+      return;
+    }
+    setLogoutSyncing(true);
+    setLogoutSyncError(null);
+    try {
+      await syncEmotionBookNow({
+        storage,
+        identity: vaultManager.identity,
+        pid: devicePartitionId,
+        userSub: userProfile.sub,
+        ensureFreshToken,
+        reason: "logout",
+      });
+      setLogoutSyncing(false);
+      closeLogoutModal();
+      handleLogout();
+    } catch (err) {
+      setLogoutSyncing(false);
+      setLogoutSyncError(
+        isLockedByOtherTabError(err)
+          ? "EmotionBook is open in another tab. It can only be used in one tab at a time."
+          : getSafeSyncErrorMessage(err, "EmotionBook sync failed."),
+      );
+    }
+  };
+
+  const handleRemoveAndLogout = async () => {
+    if (!devicePartitionId) return;
+    setRemovingStore(true);
+    setRemoveStoreError(null);
+    try {
+      await removeLocalStoreNow(devicePartitionId);
+      setRemoveModalOpen(false);
+      closeLogoutModal();
+      handleLogout();
+    } catch (err) {
+      setRemoveStoreError(
+        isLockedByOtherTabError(err)
+          ? "EmotionBook is open in another tab. Close it or take over before removing local data."
+          : getSafeSyncErrorMessage(
+              err,
+              "Failed to remove local EmotionBook data.",
+            ),
+      );
+    } finally {
+      setRemovingStore(false);
+    }
+  };
 
   useHotkeys([["mod+shift+L", performVaultLock]]);
 
@@ -165,6 +311,7 @@ export function ProtectedLayout() {
           </Group>
           <Group>
             {/* <DebugManifestButton /> */}
+            <EmotionBookSyncIndicator />
             <SessionTimerWidget />
             <Menu shadow="md" width={240} position="bottom-end" withArrow>
               <Menu.Target>
@@ -457,33 +604,127 @@ export function ProtectedLayout() {
 
       <Modal
         opened={logoutModalOpened}
-        onClose={closeLogoutModal}
+        onClose={handleCloseLogoutModal}
         title="Confirm Logout"
         centered
+        closeOnClickOutside={!logoutSyncing}
+        closeOnEscape={!logoutSyncing}
+        withCloseButton={!logoutSyncing}
       >
-        <Text size="sm" mb="lg">
-          {isDirty
+        {(() => {
+          const hasEbUnsynced =
+            ebStatus.enrolled &&
+            (ebStatus.unsyncedSince !== null ||
+              (ebStatus.unsyncedCount ?? 0) > 0);
+          const baseMessage = isDirty
             ? "You have unsaved changes. If you log out now, your unsaved text and staged media will be lost. Are you sure you want to disconnect?"
             : isExportRunning
               ? "A PDF export is currently in progress. Logging out will cancel the export. Are you sure you want to disconnect?"
-              : "Are you sure you want to log out and disconnect your session?"}
-        </Text>
+              : "Are you sure you want to log out and disconnect your session?";
+          const ebUnsyncedMessage =
+            ebStatus.unsyncedSince !== null
+              ? `EmotionBook has changes on this device that aren't on Google Drive yet (since ${formatSinceDate(ebStatus.unsyncedSince)}). If you log out without syncing, they stay encrypted on this device.`
+              : "EmotionBook has changes on this device that aren't on Google Drive yet. If you log out without syncing, they stay encrypted on this device.";
 
-        <Group justify="flex-end">
-          <Button variant="default" onClick={closeLogoutModal}>
-            Cancel
-          </Button>
-          <Button
-            color="red"
-            onClick={() => {
-              closeLogoutModal();
-              handleLogout();
-            }}
-          >
-            Logout & Disconnect
-          </Button>
-        </Group>
+          return (
+            <Stack gap="md">
+              {(isDirty || isExportRunning || !hasEbUnsynced) ? (
+                <Text size="sm">{baseMessage}</Text>
+              ) : null}
+
+              {hasEbUnsynced ? (
+                <Text size="sm">{ebUnsyncedMessage}</Text>
+              ) : null}
+
+              {logoutSyncing ? (
+                <Group gap="xs">
+                  <Loader size="xs" />
+                  <Text size="sm" c="dimmed">
+                    Syncing with Google Drive…
+                  </Text>
+                </Group>
+              ) : null}
+
+              {logoutSyncError ? (
+                <Alert color="red">
+                  <Text size="sm">{logoutSyncError}</Text>
+                </Alert>
+              ) : null}
+
+              {ebStatus.enrolled && devicePartitionId ? (
+                <Anchor
+                  component="button"
+                  type="button"
+                  size="xs"
+                  c="red"
+                  w="fit-content"
+                  disabled={logoutSyncing}
+                  onClick={() => {
+                    setRemoveStoreError(null);
+                    setRemoveModalOpen(true);
+                  }}
+                >
+                  Remove EmotionBook data from this device…
+                </Anchor>
+              ) : null}
+
+              {hasEbUnsynced ? (
+                <Group justify="flex-end" gap="xs" wrap="wrap">
+                  <Button
+                    variant="default"
+                    disabled={logoutSyncing}
+                    onClick={handleCloseLogoutModal}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    color="red"
+                    variant="light"
+                    disabled={logoutSyncing}
+                    onClick={() => {
+                      handleCloseLogoutModal();
+                      handleLogout();
+                    }}
+                  >
+                    Log out without syncing
+                  </Button>
+                  <Button
+                    loading={logoutSyncing}
+                    onClick={() => void handleSyncAndLogout()}
+                  >
+                    {logoutSyncError ? "Retry" : "Sync and log out"}
+                  </Button>
+                </Group>
+              ) : (
+                <Group justify="flex-end">
+                  <Button variant="default" onClick={handleCloseLogoutModal}>
+                    Cancel
+                  </Button>
+                  <Button
+                    color="red"
+                    onClick={() => {
+                      handleCloseLogoutModal();
+                      handleLogout();
+                    }}
+                  >
+                    Logout & Disconnect
+                  </Button>
+                </Group>
+              )}
+            </Stack>
+          );
+        })()}
       </Modal>
+
+      <RemoveLocalStoreModal
+        opened={removeModalOpen}
+        onClose={() => setRemoveModalOpen(false)}
+        onConfirm={() => void handleRemoveAndLogout()}
+        unsyncedCount={ebStatus.unsyncedCount}
+        unsyncedSince={ebStatus.unsyncedSince}
+        removing={removingStore}
+        error={removeStoreError}
+      />
 
       <ExportProgressIndicator
         state={exportJobState}

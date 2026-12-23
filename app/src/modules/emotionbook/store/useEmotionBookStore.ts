@@ -19,6 +19,10 @@ export interface StoreError {
   message: string;
 }
 
+export interface DataClearedInfo {
+  unsyncedSince: number | null;
+}
+
 export interface EmotionBookStoreValue {
   mode: StoreMode;
   repository: EmotionBookRepository | null;
@@ -26,7 +30,9 @@ export interface EmotionBookStoreValue {
   movedAway: boolean;
   enrollProgress: BootstrapProgress | null;
   persistDenied: boolean;
+  dataCleared: DataClearedInfo | null;
   dismissPersistDenied: () => void;
+  dismissDataCleared: () => void;
   enroll: () => Promise<void>;
   cancelEnroll: () => Promise<void>;
   takeOver: () => Promise<void>;
