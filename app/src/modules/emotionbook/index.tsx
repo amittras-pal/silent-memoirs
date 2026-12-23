@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -20,6 +20,9 @@ import {
   IconPlus,
   IconUpload,
 } from '@tabler/icons-react';
+import { useAppContext } from '../../contexts/AppContext';
+import { EB_LOCAL_STORE_ENABLED } from './local/engine-pin';
+import { readPrefs, subscribePrefs, writePrefs } from './sync/prefs';
 import { EmotionBookStoreProvider } from './store/EmotionBookStoreProvider';
 import { useEmotionBookStore } from './store/useEmotionBookStore';
 import { useEmotionBook } from './useEmotionBook';
@@ -27,14 +30,30 @@ import { SummaryView } from './components/SummaryView';
 import { ListView } from './components/ListView';
 import { ThoughtRecordForm } from './components/ThoughtRecordForm';
 import { CalendarView } from './components/CalendarView';
+import { EnableOnDeviceCard } from './components/EnableOnDeviceCard';
+import { EnrollmentProgress } from './components/EnrollmentProgress';
 import type { ThoughtRecord } from './types';
 
 function EmotionBookContent() {
+  const { devicePartitionId } = useAppContext();
   const store = useEmotionBookStore();
   const eb = useEmotionBook();
   const [formOpened, setFormOpened] = useState(false);
   const [editRecord, setEditRecord] = useState<ThoughtRecord | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [prefsVersion, setPrefsVersion] = useState(0);
+
+  useEffect(() => {
+    if (!devicePartitionId) return;
+    return subscribePrefs(devicePartitionId, () => setPrefsVersion((v) => v + 1));
+  }, [devicePartitionId]);
+
+  void prefsVersion;
+  const prefs = devicePartitionId ? readPrefs(devicePartitionId) : null;
+  const handleDismissEnrollPrompt = useCallback(() => {
+    if (!devicePartitionId) return;
+    writePrefs(devicePartitionId, { enrollPromptDismissed: true });
+  }, [devicePartitionId]);
 
   const handleNewRecord = useCallback(() => {
     setEditRecord(undefined);
@@ -123,6 +142,18 @@ function EmotionBookContent() {
     );
   }
 
+  if (store.mode === 'enrolling' || store.mode === 'enroll-failed') {
+    return (
+      <EnrollmentProgress
+        progress={store.enrollProgress}
+        failed={store.mode === 'enroll-failed'}
+        errorMessage={store.error?.message}
+        onRetry={() => void store.enroll()}
+        onCancel={() => void store.cancelEnroll()}
+      />
+    );
+  }
+
   if (store.mode === 'checking' || store.mode === 'opening' || eb.loading) {
     return (
       <Center style={{ flex: 1 }}>
@@ -137,6 +168,15 @@ function EmotionBookContent() {
 
   return (
     <Stack gap="md" p="md" style={{ flex: 1, overflow: 'auto', position: 'relative' }}>
+      {store.mode === 'not-enrolled' &&
+      EB_LOCAL_STORE_ENABLED &&
+      !prefs?.enrollPromptDismissed ? (
+        <EnableOnDeviceCard
+          onEnable={() => void store.enroll()}
+          onDismiss={handleDismissEnrollPrompt}
+        />
+      ) : null}
+
       {/* Toolbar */}
       <Group gap="sm">
         <SegmentedControl

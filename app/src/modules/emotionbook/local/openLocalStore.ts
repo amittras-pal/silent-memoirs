@@ -1,4 +1,5 @@
 import type { AgeIdentity } from '../../../lib/crypto';
+import { setLiveSyncState } from '../sync/liveState';
 import { dbClient, type EmotionBookDbClient } from './dbClient';
 import { deriveDbKey } from './keys';
 
@@ -23,6 +24,7 @@ export async function openLocalStore(args: OpenLocalStoreArgs): Promise<OpenLoca
   try {
     dbKey = await deriveDbKey(args.identity.secretKey, started.salt, args.pid);
     const opened = await client.open(dbKey);
+    setLiveSyncState(args.pid, { open: true, schemaVersion: opened.schemaVersion });
     return { created: started.created, schemaVersion: opened.schemaVersion };
   } catch (err) {
     if (dbKey) {

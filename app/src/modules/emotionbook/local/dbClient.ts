@@ -1,4 +1,5 @@
 import { APP_LOGOUT_EVENT, VAULT_LOCKED_EVENT } from '../../../lib/appEvents';
+import { clearLiveSyncState } from '../sync/liveState';
 import type {
   DbErrorCode,
   DbRequest,
@@ -196,6 +197,7 @@ class LocalDbClient implements EmotionBookDbClient {
 
   private terminateWorkerNow(reason: ShutdownReason): void {
     const activeWorker = this.worker;
+    const previousPid = this.currentPid;
     this.worker = null;
     this.openState = false;
     this.startedState = false;
@@ -205,6 +207,9 @@ class LocalDbClient implements EmotionBookDbClient {
 
     if (activeWorker) {
       activeWorker.terminate();
+    }
+    if (previousPid) {
+      clearLiveSyncState(previousPid);
     }
     this.rejectAllPending(reason);
   }

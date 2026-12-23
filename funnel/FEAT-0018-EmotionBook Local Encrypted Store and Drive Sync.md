@@ -734,7 +734,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit & browser tests deferred to WP10) |
 | WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
-| WP7 | Device setup and first download | WP6 | 1.5–2 d | Not started |
+| WP7 | Device setup and first download | WP6 | 1.5–2 d | Done (unit & browser tests deferred to WP10; manual checks pending) |
 | WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Not started |
 | WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Not started |
 | WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Not started |
@@ -1170,9 +1170,16 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
    - Monthly v2 rows use `change_seq = 0`. Each file's `file_id` and `md5` are recorded.
 
 **Done when**
-- [ ] A vault with 2 legacy years and some monthly files downloads completely. Record counts match Drive, the unsynced count is 0, and the "migration" months are dirty.
-- [ ] Killing the tab during the download, then reopening, resumes and finishes.
-- [ ] Cancel removes all local data.
+- [ ] A vault with 2 legacy years and some monthly files downloads completely. Record counts match Drive, the unsynced count is 0, and the "migration" months are dirty. *(Implemented; Playwright/manual checks pending.)*
+- [ ] Killing the tab during the download, then reopening, resumes and finishes. *(Implemented via `bootstrap_state` resume in `EmotionBookStoreProvider` and `isAlreadyMerged` skipping committed files; Playwright/manual checks pending.)*
+- [ ] Cancel removes all local data. *(Implemented via `cancelEnrollment` / `removeLocalStoreData`; Playwright/manual checks pending.)*
+
+**Notes (2026-12-23)**
+- Added `EB_LOCAL_STORE_ENABLED = true` in `local/engine-pin.ts` (§9.1 rollout flag) alongside lightweight sync primitives (`sync/types.ts`, `sync/statusBeacon.ts`, `sync/prefs.ts`, `sync/liveState.ts`) so `bootstrap.ts` and `enrollment.ts` update status without pulling worker/WASM code into the app shell.
+- `bootstrapLocalStore` downloads month files with concurrency 3 then legacy year files sequentially, skips files already committed in `drive_file` with matching `file_id` and non-null `md5` so interrupted setup resumes cleanly, wraps errors without leaking record content, marks `bootstrap_state = 'complete'`, and updates both `statusBeacon` and `liveState`.
+- `enrollLocalStore` checks capability, calls `navigator.storage.persist()` (surfacing `persistDenied` without blocking setup), reuses an already-open DB on Retry after `enroll-failed`, and exports `removeLocalStoreData` (Web Lock-guarded when the worker is not running in this tab) shared with `cancelEnrollment` and WP9 removal.
+- `dbClient.ts` clears `liveState` on worker termination, and `openLocalStore.ts` records `{ open: true, schemaVersion }` in `liveState`.
+- `EmotionBookStoreProvider` now wires `enroll()`, `cancelEnroll()`, and incomplete `bootstrap_state` resume during both initial `opening` and `takeOver()`, plus restores `statusBeacon` from `getSyncSummary()` if `localStorage` was cleared separately.
 
 #### WP8 — Sync engine and legacy migration
 **Goal:** "Sync now" as specified in §5.9: list, pull and merge, push, migrate, update status.  

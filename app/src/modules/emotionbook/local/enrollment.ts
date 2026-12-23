@@ -1,0 +1,110 @@
+import type { AgeIdentity } from '../../../lib/crypto';
+import type { EmotionBookDriveGateway } from '../data/driveGateway';
+import { clearLiveSyncState, setLiveSyncState } from '../sync/liveState';
+import { clearPrefs } from '../sync/prefs';
+import { clearStatusBeacon } from '../sync/statusBeacon';
+import type { BootstrapProgress, BootstrapResult } from '../sync/types';
+import { bootstrapLocalStore } from './bootstrap';
+import { dbClient, DbClientError, type EmotionBookDbClient } from './dbClient';
+import { openLocalStore } from './openLocalStore';
+import { isLocalStoreSupported, removeLocalStore } from './presence';
+
+export interface EnrollLocalStoreArgs {
+  pid: string;
+  accountHash: string;
+  identity: AgeIdentity;
+  gateway: EmotionBookDriveGateway;
+  ensureFreshToken?: () => Promise<void>;
+  client?: EmotionBookDbClient;
+  now?: () => number;
+  onProgress?: (progress: BootstrapProgress) => void;
+}
+
+export interface EnrollLocalStoreResult {
+  persisted: boolean;
+  bootstrap: BootstrapResult;
+}
+
+async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || typeof navigator.storage?.persist !== 'function') {
+    return false;
+  }
+  try {
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+export async function removeLocalStoreData(
+  pid: string,
+  client: EmotionBookDbClient = dbClient
+): Promise<void> {
+  if ((client.isOpen || client.isStarted) && client.pid === pid) {
+    await client.call({ kind: 'wipe' });
+  } else if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
+    await navigator.locks.request(`sm-eb-db-${pid}`, { ifAvailable: true }, async (lock) => {
+      if (!lock) {
+        throw new DbClientError(
+          'LOCKED_BY_OTHER_TAB',
+          'EmotionBook is open in another tab. Close it or take over before removing local data.'
+        );
+      }
+      await removeLocalStore(pid);
+    });
+  } else {
+    await removeLocalStore(pid);
+  }
+
+  clearStatusBeacon(pid);
+  clearPrefs(pid);
+  clearLiveSyncState(pid);
+}
+
+export async function enrollLocalStore(
+  args: EnrollLocalStoreArgs
+): Promise<EnrollLocalStoreResult> {
+  if (!isLocalStoreSupported()) {
+    throw new DbClientError(
+      'UNSUPPORTED',
+      'This browser does not support encrypted local storage.'
+    );
+  }
+
+  const client = args.client ?? dbClient;
+  const persisted = await requestPersistentStorage();
+
+  if (!(client.isOpen && client.pid === args.pid)) {
+    const opened = await openLocalStore({
+      pid: args.pid,
+      accountHash: args.accountHash,
+      identity: args.identity,
+      client,
+    });
+    if (opened.created) {
+      await client.call({ kind: 'setKv', key: 'bootstrap_state', value: 'pending' });
+    }
+    setLiveSyncState(args.pid, { open: true, schemaVersion: opened.schemaVersion });
+  }
+
+  const bootstrap = await bootstrapLocalStore(
+    {
+      gateway: args.gateway,
+      identity: args.identity,
+      db: client,
+      pid: args.pid,
+      ensureFreshToken: args.ensureFreshToken,
+      now: args.now,
+    },
+    args.onProgress
+  );
+
+  return { persisted, bootstrap };
+}
+
+export async function cancelEnrollment(
+  pid: string,
+  client: EmotionBookDbClient = dbClient
+): Promise<void> {
+  await removeLocalStoreData(pid, client);
+}

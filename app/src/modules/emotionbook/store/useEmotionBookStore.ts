@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
-import type { DbErrorCode } from '../local/dbProtocol';
 import type { EmotionBookRepository } from '../data/repository';
+import type { DbErrorCode } from '../local/dbProtocol';
+import type { BootstrapProgress } from '../sync/types';
 
 export type StoreMode =
   | 'checking'
@@ -23,6 +24,9 @@ export interface EmotionBookStoreValue {
   repository: EmotionBookRepository | null;
   error: StoreError | null;
   movedAway: boolean;
+  enrollProgress: BootstrapProgress | null;
+  persistDenied: boolean;
+  dismissPersistDenied: () => void;
   enroll: () => Promise<void>;
   cancelEnroll: () => Promise<void>;
   takeOver: () => Promise<void>;
