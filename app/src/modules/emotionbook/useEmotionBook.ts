@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useAppContext } from '../../contexts/AppContext';
-import { EmotionBookSyncAdapter } from './sync';
-import { prepareRecord } from './data/prepareRecord';
+import { createGoogleDriveGateway } from './data/driveGateway';
+import { DriveEmotionBookRepository } from './data/driveRepository';
 import type { ThoughtRecord } from './types';
 
 interface State {
@@ -28,6 +28,15 @@ type Action =
   | { type: 'SET_SELECTED_DAY'; day: Date | null };
 
 const currentYear = String(new Date().getFullYear());
+
+function addYearSorted(years: string[], year: string): string[] {
+  if (years.includes(year)) return years;
+  return [...years, year].sort((a, b) => Number(b) - Number(a));
+}
+
+function sortNewestFirst(records: ThoughtRecord[]): ThoughtRecord[] {
+  return [...records].sort((a, b) => b.dateTime.getTime() - a.dateTime.getTime());
+}
 
 function reducer(state: State, action: Action): State {
   switch (action.type) {
@@ -67,38 +76,41 @@ export function useEmotionBook() {
     selectedDay: null,
   });
 
-  const adapter = useMemo(() => {
+  const repository = useMemo(() => {
     if (!storage || !vaultManager?.identity) return null;
-    return new EmotionBookSyncAdapter(storage, vaultManager.identity);
+    return new DriveEmotionBookRepository(
+      createGoogleDriveGateway(storage),
+      vaultManager.identity
+    );
   }, [storage, vaultManager]);
 
   const loadYear = useCallback(
     async (year: string) => {
-      if (!adapter) return;
+      if (!repository) return;
       dispatch({ type: 'SET_LOADING', loading: true });
       try {
-        const records = await adapter.loadYear(year);
+        const records = await repository.loadYear(year);
         dispatch({ type: 'SET_RECORDS', records, year });
       } catch (err) {
         handleAuthFailure(err);
       }
     },
-    [adapter, handleAuthFailure]
+    [repository, handleAuthFailure]
   );
 
   // Initial load
   useEffect(() => {
-    if (!adapter) return;
+    if (!repository) return;
     let cancelled = false;
 
     const init = async () => {
       try {
-        const years = await adapter.listYears();
+        const years = await repository.listYears();
         const activeYear = years.length > 0 ? years[0] : currentYear;
         if (cancelled) return;
         dispatch({ type: 'SET_YEARS', years, activeYear });
 
-        const records = await adapter.loadYear(activeYear);
+        const records = await repository.loadYear(activeYear);
         if (cancelled) return;
         dispatch({ type: 'SET_RECORDS', records, year: activeYear });
       } catch (err) {
@@ -108,30 +120,23 @@ export function useEmotionBook() {
 
     init();
     return () => { cancelled = true; };
-  }, [adapter, handleAuthFailure]);
+  }, [repository, handleAuthFailure]);
 
   const createRecord = useCallback(
     async (data: Omit<ThoughtRecord, 'id'>) => {
-      if (!adapter) return;
-      const record = prepareRecord(data, {});
-
-      const year = String(record.dateTime.getFullYear());
+      if (!repository) return;
       try {
-        let yearRecords: ThoughtRecord[];
-        if (year === state.activeYear) {
-          yearRecords = [record, ...state.records];
-        } else {
-          const existing = await adapter.loadYear(year);
-          yearRecords = [record, ...existing];
-        }
-        await adapter.saveYear(year, yearRecords);
-
-        // Refresh available years
-        const years = await adapter.listYears();
+        const record = await repository.create(data);
+        const year = String(record.dateTime.getFullYear());
+        const years = addYearSorted(state.availableYears, year);
         dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
 
         if (year === state.activeYear) {
-          dispatch({ type: 'SET_RECORDS', records: yearRecords, year });
+          dispatch({
+            type: 'SET_RECORDS',
+            records: sortNewestFirst([record, ...state.records]),
+            year,
+          });
         }
 
         notifications.show({ title: 'Saved', message: 'Thought record created.', color: 'green' });
@@ -139,64 +144,59 @@ export function useEmotionBook() {
         handleAuthFailure(err);
       }
     },
-    [adapter, state.activeYear, state.records, handleAuthFailure]
+    [repository, state.availableYears, state.activeYear, state.records, handleAuthFailure]
   );
 
   const updateRecord = useCallback(
     async (id: string, data: Omit<ThoughtRecord, 'id'>) => {
-      if (!adapter) return;
-
-      const newYear = String(data.dateTime.getFullYear());
-      const updated = prepareRecord(data, { id });
-
+      if (!repository) return;
       try {
-        // Remove from current year
-        const oldRecords = state.records.filter((r) => r.id !== id);
-        await adapter.saveYear(state.activeYear, oldRecords);
+        const updated = await repository.update(id, data);
+        const newYear = String(updated.dateTime.getFullYear());
+        const years = addYearSorted(state.availableYears, newYear);
+        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
 
-        // Add to target year
+        const remaining = state.records.filter((r) => r.id !== id);
         if (newYear === state.activeYear) {
-          const yearRecords = [updated, ...oldRecords];
-          await adapter.saveYear(newYear, yearRecords);
-          dispatch({ type: 'SET_RECORDS', records: yearRecords, year: newYear });
+          dispatch({
+            type: 'SET_RECORDS',
+            records: sortNewestFirst([updated, ...remaining]),
+            year: newYear,
+          });
         } else {
-          const targetRecords = await adapter.loadYear(newYear);
-          await adapter.saveYear(newYear, [updated, ...targetRecords]);
-          dispatch({ type: 'SET_RECORDS', records: oldRecords, year: state.activeYear });
+          dispatch({ type: 'SET_RECORDS', records: remaining, year: state.activeYear });
         }
 
-        const years = await adapter.listYears();
-        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
         notifications.show({ title: 'Updated', message: 'Thought record updated.', color: 'green' });
       } catch (err) {
         handleAuthFailure(err);
       }
     },
-    [adapter, state.activeYear, state.records, handleAuthFailure]
+    [repository, state.availableYears, state.activeYear, state.records, handleAuthFailure]
   );
 
   const deleteRecord = useCallback(
     async (record: ThoughtRecord) => {
-      if (!adapter) return;
+      if (!repository) return;
       try {
-        await adapter.deleteRecord(record);
+        await repository.remove(record);
         const records = state.records.filter((r) => r.id !== record.id);
         dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
 
-        const years = await adapter.listYears();
+        const years = await repository.listYears();
         dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
         notifications.show({ title: 'Deleted', message: 'Thought record deleted.', color: 'orange' });
       } catch (err) {
         handleAuthFailure(err);
       }
     },
-    [adapter, state.activeYear, state.records, handleAuthFailure]
+    [repository, state.activeYear, state.records, handleAuthFailure]
   );
 
   const exportRecords = useCallback(async () => {
-    if (!adapter) return;
+    if (!repository) return;
     try {
-      const all = await adapter.exportAll();
+      const all = await repository.exportAll();
       const blob = new Blob([JSON.stringify(all, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -208,11 +208,11 @@ export function useEmotionBook() {
     } catch (err) {
       handleAuthFailure(err);
     }
-  }, [adapter, handleAuthFailure]);
+  }, [repository, handleAuthFailure]);
 
   const importRecords = useCallback(
     async (file: File) => {
-      if (!adapter) return;
+      if (!repository) return;
       try {
         const text = await file.text();
         let parsed: unknown;
@@ -228,24 +228,22 @@ export function useEmotionBook() {
           return;
         }
 
-        const { imported, skipped } = await adapter.importAll(parsed as ThoughtRecord[]);
+        const { imported, skipped } = await repository.importAll(parsed as ThoughtRecord[]);
         notifications.show({
           title: 'Import Complete',
           message: `Imported ${imported} records. ${skipped} skipped.`,
           color: 'green',
         });
 
-        // Reload
-        const years = await adapter.listYears();
-        const activeYear = years.length > 0 ? years[0] : currentYear;
-        dispatch({ type: 'SET_YEARS', years, activeYear });
-        const records = await adapter.loadYear(state.activeYear);
+        const years = await repository.listYears();
+        dispatch({ type: 'SET_YEARS', years, activeYear: state.activeYear });
+        const records = await repository.loadYear(state.activeYear);
         dispatch({ type: 'SET_RECORDS', records, year: state.activeYear });
       } catch (err) {
         handleAuthFailure(err);
       }
     },
-    [adapter, state.activeYear, handleAuthFailure]
+    [repository, state.activeYear, handleAuthFailure]
   );
 
   // Computed values

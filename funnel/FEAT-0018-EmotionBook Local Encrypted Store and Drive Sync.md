@@ -731,7 +731,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Done (Linux CI pending first push) |
 | WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests deferred to WP10) |
-| WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Not started |
+| WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests deferred to WP10; manual checks pending) |
 | WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Not started |
 | WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Not started |
 | WP7 | Device setup and first download | WP6 | 1.5–2 d | Not started |
@@ -996,9 +996,18 @@ export function createGoogleDriveGateway(storage: GoogleDriveStorage): EmotionBo
 - Remove every `adapter.listYears()` call that follows a write ([L140](../app/src/modules/emotionbook/useEmotionBook.ts#L140), L184, L202, L255).
 
 **Done when**
-- [ ] On a vault with only legacy files, EmotionBook reads as before. The first write creates `emotionbook/YYYY-MM.age`, and reads merge legacy and monthly data correctly.
-- [ ] Update in the same month makes 1 upload. A move between months makes 2 uploads, destination first. Delete makes 1 upload with a deletion marker. No list calls after the first load.
-- [ ] Export and import still work. `sync.ts` is deleted.
+- [ ] On a vault with only legacy files, EmotionBook reads as before. The first write creates `emotionbook/YYYY-MM.age`, and reads merge legacy and monthly data correctly. *(Implemented; unit tests deferred to WP10 and manual check pending.)*
+- [ ] Update in the same month makes 1 upload. A move between months makes 2 uploads, destination first. Delete makes 1 upload with a deletion marker. No list calls after the first load. *(Implemented; unit tests deferred to WP10 and manual check pending.)*
+- [ ] Export and import still work. `sync.ts` is deleted. *(`sync.ts` deleted; manual export/import check pending.)*
+
+**Notes (2026-12-23)**
+- `DriveEmotionBookRepository` keeps `monthCache` unmerged with legacy `legacyCache` so first writes to a legacy year create a minimal `YYYY-MM.age` without copying untouched legacy records; `mergeView` combines them on read (`loadYear` / `exportAll`).
+- Cross-month moves clone state before persisting, upload the destination month first, and only modify the source month if it holds the record (avoiding pointless writes/trashes when the record lived only in a legacy year file); empty months (0 rows and 0 active tombstones) are trashed via `gateway.trash` instead of uploading an empty file (§5.7).
+- `loadYear` downloads uncached month and legacy files with concurrency 4, and `indexRecordMonth` guards against older cross-year duplicate rows overwriting a newer `recordMonthIndex` entry.
+- `importAll` deduplicates both against live existing records and within the import batch itself, preserves legacy emotion selections via `getRecordEmotionSelections`, and uploads each affected month once.
+- `useEmotionBook` removes all post-write `listYears()` calls on `create` and `update`, uses the cached `repository.listYears()` on `delete` and `import`, and sorts updated year records newest-first.
+- `app/src/modules/emotionbook/sync.ts` has been removed (`git rm`).
+- `npm run build` (`tsc -b && vite build`) exited 0; `npx eslint` on all 4 WP4 source files exited 0 with zero warnings.
 
 #### WP5 — Database worker, protocol, client, schema, keys, tab ownership
 **Goal:** a robust encrypted SQLite service in a dedicated worker, plus its main-thread client.  
