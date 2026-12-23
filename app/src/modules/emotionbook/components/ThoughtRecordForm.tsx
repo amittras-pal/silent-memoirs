@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   Button,
   Group,
@@ -28,48 +28,70 @@ interface Props {
   onClose: () => void;
   onSubmit: (record: Omit<ThoughtRecord, 'id'> | ThoughtRecord) => void;
   editRecord?: ThoughtRecord;
+  submitDisabled?: boolean;
 }
 
-export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Props) {
-  const taxonomy = useEmotionTaxonomy();
+export function ThoughtRecordForm({
+  opened,
+  onClose,
+  onSubmit,
+  editRecord,
+  submitDisabled = false,
+}: Props) {
+  const isEditMode = !!editRecord;
+  const formKey = editRecord ? `edit-${editRecord.id}` : 'new';
 
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={isEditMode ? 'Edit Thought Record' : 'New Thought Record'}
+      fullScreen
+      styles={{ body: { overflowY: 'auto' } }}
+    >
+      {opened ? (
+        <ThoughtRecordFormBody
+          key={formKey}
+          onClose={onClose}
+          onSubmit={onSubmit}
+          editRecord={editRecord}
+          submitDisabled={submitDisabled}
+        />
+      ) : null}
+    </Modal>
+  );
+}
+
+function ThoughtRecordFormBody({
+  onClose,
+  onSubmit,
+  editRecord,
+  submitDisabled,
+}: Omit<Props, 'opened'> & { submitDisabled: boolean }) {
+  const taxonomy = useEmotionTaxonomy();
   const isEditMode = !!editRecord;
 
-  const [dateTime, setDateTime] = useState<Date>(
+  const [dateTime, setDateTime] = useState<Date>(() =>
     editRecord ? new Date(editRecord.dateTime) : new Date()
   );
-  const [situation, setSituation] = useState(editRecord?.situation ?? '');
-  const [automaticThoughts, setAutomaticThoughts] = useState(editRecord?.automaticThoughts ?? '');
+  const [dateError, setDateError] = useState<string | null>(null);
+  const [situation, setSituation] = useState(() => editRecord?.situation ?? '');
+  const [automaticThoughts, setAutomaticThoughts] = useState(
+    () => editRecord?.automaticThoughts ?? ''
+  );
   const [selectMode, setSelectMode] = useState<'single' | 'multi'>('multi');
 
-  const initialSelections = useMemo(
-    () => (editRecord ? getRecordEmotionSelections(editRecord) : []),
-    [editRecord]
+  const [selections, setSelections] = useState<EmotionSelection[]>(() =>
+    editRecord ? getRecordEmotionSelections(editRecord) : []
   );
-
-  const initialIntensities = useMemo(() => {
-    if (!editRecord) return new Map<string, number>();
+  const [intensities, setIntensities] = useState<Map<string, number>>(() => {
     const map = new Map<string, number>();
+    if (!editRecord) return map;
     for (const entry of getRecordEmotionIntensities(editRecord)) {
       map.set(entry.emotionId, entry.intensity);
     }
     return map;
-  }, [editRecord]);
-
-  const [selections, setSelections] = useState<EmotionSelection[]>(initialSelections);
-  const [intensities, setIntensities] = useState<Map<string, number>>(initialIntensities);
-
-  // Reset form state when the modal opens or editRecord changes
-  useEffect(() => {
-    if (opened) {
-      setDateTime(editRecord ? new Date(editRecord.dateTime) : new Date());
-      setSituation(editRecord?.situation ?? '');
-      setAutomaticThoughts(editRecord?.automaticThoughts ?? '');
-      setSelections(initialSelections);
-      setIntensities(initialIntensities);
-      setSelectMode('multi');
-    }
-  }, [opened, editRecord, initialSelections, initialIntensities]);
+  });
 
   const handleSelectionsChange = useCallback(
     (newSelections: EmotionSelection[]) => {
@@ -104,9 +126,19 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
     });
   }, []);
 
-  const canSubmit = situation.trim().length > 0 && selections.length > 0;
+  const canSubmit = situation.trim().length > 0 && selections.length > 0 && !submitDisabled;
 
   const handleSubmit = useCallback(() => {
+    if (submitDisabled) return;
+    if (Number.isNaN(dateTime.getTime())) {
+      setDateError('Please select a valid date and time.');
+      return;
+    }
+    if (dateTime.getTime() > Date.now()) {
+      setDateError('Date and time cannot be in the future.');
+      return;
+    }
+    setDateError(null);
     const emotionIntensities: EmotionIntensity[] = selections
       .map((s) => getMostSpecificEmotionId(s))
       .filter((id): id is string => !!id)
@@ -143,7 +175,17 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
     }
 
     onClose();
-  }, [dateTime, situation, automaticThoughts, selections, intensities, editRecord, onSubmit, onClose]);
+  }, [
+    submitDisabled,
+    dateTime,
+    situation,
+    automaticThoughts,
+    selections,
+    intensities,
+    editRecord,
+    onSubmit,
+    onClose,
+  ]);
 
   // Reset form on open
   const handleClose = useCallback(() => {
@@ -153,23 +195,27 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
       setSelections([]);
       setIntensities(new Map());
       setDateTime(new Date());
+      setDateError(null);
     }
     onClose();
   }, [editRecord, onClose]);
 
   return (
-    <Modal
-      opened={opened}
-      onClose={handleClose}
-      title={isEditMode ? 'Edit Thought Record' : 'New Thought Record'}
-      fullScreen
-      styles={{ body: { overflowY: 'auto' } }}
-    >
-      <Stack gap="md" maw={700} mx="auto">
+    <Stack gap="md" maw={700} mx="auto">
         <DateTimePicker
           label="When did this happen?"
           value={dateTime}
-          onChange={(v) => v && setDateTime(new Date(v))}
+          error={dateError}
+          onChange={(v) => {
+            if (!v) return;
+            const next = new Date(v);
+            setDateTime(next);
+            if (!Number.isNaN(next.getTime()) && next.getTime() > Date.now()) {
+              setDateError('Date and time cannot be in the future.');
+            } else {
+              setDateError(null);
+            }
+          }}
           maxDate={new Date()}
         />
 
@@ -273,6 +319,5 @@ export function ThoughtRecordForm({ opened, onClose, onSubmit, editRecord }: Pro
           </Button>
         </Group>
       </Stack>
-    </Modal>
   );
 }

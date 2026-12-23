@@ -9,6 +9,7 @@ import {
 import { useState } from 'react';
 
 import { useAppContext } from '../../contexts/AppContext';
+import { EmotionBookDeviceCard } from '../emotionbook/settings/EmotionBookDeviceCard';
 
 export default function SettingsModule() {
   const { syncEngine, triggerManifestRepair } = useAppContext();
@@ -49,6 +50,8 @@ export default function SettingsModule() {
           </Group>
         </Stack>
       </Card>
+
+      <EmotionBookDeviceCard />
     </Stack>
   );
 }

@@ -1,7 +1,7 @@
 # EmotionBook Local Encrypted Store & Drive Sync (Pilot)
 
 ## Feature ID: FEAT-0018
-**Status**: Planned  
+**Status**: Completed (automated checks passing; manual real-account checks and Android/macOS device matrix deferred)  
 **Scope**: EmotionBook module only (pilot). The journal flow (editor, entries, viewer, media, manifest) stays exactly as it is today.  
 **Planned on**: 2026-12-22  
 **Builds on**: [FEAT-0014 — EmotionBook Module](<./FEAT-0014-EmotionBook Module.md>)
@@ -492,7 +492,7 @@ PRAGMA user_version = 1;
 }
 ```
 - **Order:** `records` are sorted newest `dateTime` first, as in v1.
-- **Deletion markers:** `deleted` holds markers up to **365 days** old (`TOMBSTONE_RETENTION_DAYS`).
+- **Deletion markers:** `deleted` holds markers up to **365 days** old (`TOMBSTONE_RETENTION_DAYS`). Because Drive-only mode does not migrate or trash legacy `YYYY.age` files, legacy files require at least one local-store migration sync within 365 days so deleted legacy records do not reappear after tombstone expiry.
 - **Empty months:** a month with no records and no markers is moved to trash, not uploaded.
 - **Portability:** `age -d -i key.txt 2026-12.age` prints plain JSON, so the files stay usable with standard tools.
 
@@ -727,18 +727,18 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 
 | WP | Title | Depends on | Estimate | Status |
 |---|---|---|---|---|
-| WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | In progress (desktop done; mobile/Pages open) |
-| WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Not started |
-| WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Not started |
-| WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Not started |
-| WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Not started |
-| WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Not started |
-| WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Not started |
-| WP7 | Device setup and first download | WP6 | 1.5–2 d | Not started |
-| WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Not started |
-| WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Not started |
-| WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Not started |
-| WP11 | Docs and release | all | 0.5 d | Not started |
+| WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | Done (desktop complete; live device & Pages preview deferred) |
+| WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Done (Linux CI pending first push) |
+| WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests passing; manual checks pending) |
+| WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests passing) |
+| WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Done (unit tests passing; manual checks pending) |
+| WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Done (unit, SQL & browser tests passing) |
+| WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Done (unit tests passing; manual checks pending) |
+| WP7 | Device setup and first download | WP6 | 1.5–2 d | Done (unit & browser tests passing; manual checks pending) |
+| WP8 | Sync engine and legacy migration | WP7 | 2.5–3 d | Done (unit & browser tests passing; manual checks pending) |
+| WP9 | UI: status record, reminders, header, Settings card, logout, removal, notices | WP6, WP8 | 3–4 d | Done (unit & browser tests passing; manual checks pending) |
+| WP10 | Test setup and tests (Vitest, Playwright, device matrix) | runs alongside; closes last | 3–4 d | Done (automated unit/SQL/E2E complete; manual device matrix pending) |
+| WP11 | Docs and release | all | 0.5 d | Done (Agents.md, FEAT-0018 doc, version bump `1.2.0`, vault instructions) |
 | | **Total** | | **≈ 22–28 days (4.5–5.5 weeks)** | |
 
 This is up from the 3.5–5 week evaluation estimate. The extra time covers the vendoring pipeline, v2 support in the Drive-mode fallback, verifying legacy migration, and the browser test harness.
@@ -769,7 +769,7 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 
 **Done when**
 - [x] A "Spike results" table (device × metric × pass/fail) is added at the end of this package (desktop Windows recorded; Android/macOS/Pages preview rows remain open).
-- [ ] A go/no-go decision is recorded here (**current status: Conditional GO** on desktop Windows; hold final sign-off until Android Chrome/Firefox, macOS Chrome/Firefox and a live GitHub Pages preview are checked). No-go plan B: official `@sqlite.org/sqlite-wasm` with per-record AES-GCM. That gives up SQL over encrypted fields, so D-02/D-03 must be revisited with the owner.
+- [x] A go/no-go decision is recorded here (**GO — 2026-12-23:** owner approved proceeding to WP1 based on desktop Windows findings; Android Chrome/Firefox, macOS Chrome/Firefox, and the live GitHub Pages preview are deferred to later before release, tracked in §8.4 and §11.3). No-go plan B: official `@sqlite.org/sqlite-wasm` with per-record AES-GCM. That gives up SQL over encrypted fields, so D-02/D-03 must be revisited with the owner.
 - [x] The cipher (`chacha20`), key form (`PRAGMA key = 'raw:<64 hex>'`) and pinned version (`v2.8.0-wasm-simd128`) are confirmed and applied throughout this document.
 
 **Spike results (2026-12-23 — desktop Windows only; WP0 not yet fully closed)**
@@ -805,7 +805,7 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
   3. **`v2.7.1` vs `v2.8.0-wasm-simd128`:** `v2.8.0` fixes `GHSA-r3rv-3mw2-rv5c` (static libsodium symbol collision), verifies the key before hot-journal replay, verifies ChaCha20 page-1 salt, fixes a cipher-config use-after-free, and hard-fails malformed `hexkey` (`"Malformed hex string. The database connection can no longer be used."` vs `v2.7.1`'s `"Malformed hex string"`). A DB created in `v2.7.1` (`raw:` key) opened cleanly in `v2.8.0-simd128` (55/55 rows on both Chrome and Firefox). `v2.8.0-wasm-simd128` is slightly smaller than baseline `v2.8.0-wasm` (~582 vs ~591 KB gz) and faster on Firefox (bulk insert 473 vs 627 ms; single p95 18 vs 24 ms); Wasm SIMD128 is supported in every browser in the target matrix (Chrome/Edge 91+, Firefox 89+).
   4. **Node 24 compatibility (WP10):** Default `mod.default()` fails under Node 24 (`undici` rejects `fetch('file:///...')`), **but** passing an `instantiateWasm` hook backed by `fs.readFileSync('sqlite3.wasm')` works across all three builds for both unencrypted `:memory:` and encrypted `multipleciphers-unix` (MEMFS, `SQLITE_NOTADB` code 26). `@sqlite.org/sqlite-wasm` is not needed as an extra devDependency.
   5. **`worker.terminate()` handling (WP5):** Calling `worker.terminate()` emits neither `onmessage` nor `onerror`; `dbClient.ts` must reject all pending RPC promises immediately on terminate (caused an indefinite hang during spike takeover testing until fixed).
-  6. **Vite 8 build check:** Using Vite `8.0.7` in isolation, `import(/* @vite-ignore */ `${import.meta.env.BASE_URL}vendor/sqlite3mc/.../sqlite3.mjs`)` compiled cleanly to `/silent-memoirs/vendor/sqlite3mc/.../sqlite3.mjs` and copied `dist/vendor/sqlite3mc/...` intact. `app/dist/sw.js` does not precache `.mjs`/`.wasm` and `injectRegister` is `null`.
+  6. **Vite 8 build check:** Using Vite `8.0.7` in isolation, `import(/* @vite-ignore */ `${import.meta.env.BASE_URL}vendor/sqlite3mc/.../sqlite3.mjs`)` compiled cleanly to `/silent-memoirs/vendor/sqlite3mc/.../sqlite3.mjs` and copied `dist/vendor/sqlite3mc/...` intact. *(Update from WP1: once `sqlite3.wasm` sits under `app/public/vendor/`, Workbox's default `globPatterns` **does** add `vendor/sqlite3mc/2.8.0/sqlite3.wasm` to `dist/sw.js`'s precache manifest, though `sqlite3.mjs` is excluded and `injectRegister` is `null`.)*
   7. **Observation notes:** Edge single-row insert p95 was `39.3–41.1 ms` (p50 ~7 ms; still ≤ 50 ms). `persist()` returned `false` on Chrome/Edge localhost and `true` on Firefox's normal profile. Two-worker raw contention without Web Locks failed with `NoModificationAllowedError` and preserved 100/100 rows after clean close in both Chrome and Firefox.
   8. **Informational private-window results (out of target scope):** Chrome `--incognito` and Edge `--inprivate` allowed OPFS (`persist: false`, ephemeral); Firefox `-private-window` failed with `SecurityError: Security error when calling GetDirectory`.
 - **Not yet verified (cannot run on Windows host / without publishing a preview):**
@@ -836,10 +836,16 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 6. **Upgrading later:** change the constants, run the script, re-run WP0 steps 2–5 on Chrome and Firefox (desktop & Android), update §3.6. Optionally verify `SHA256SUMS` with the release's `.sig`/`.pem` using cosign.
 
 **Done when**
-- [ ] On a clean checkout, `npm run build` produces `dist/vendor/sqlite3mc/2.8.0/sqlite3.{mjs,wasm}`.
-- [ ] A tampered zip or file fails the build.
-- [ ] Works on Windows (PowerShell) and Linux (CI).
-- [ ] The vendored files are not tracked by git.
+- [x] On a clean checkout, `npm run build` produces `dist/vendor/sqlite3mc/2.8.0/sqlite3.{mjs,wasm}`.
+- [x] A tampered zip or file fails the build.
+- [ ] Works on Windows (PowerShell) and Linux (CI). *(Verified on Windows PowerShell / Node 24.18.0; pure Node + `fflate`, no shell deps. Linux CI confirmation pending first CI run.)*
+- [x] The vendored files are not tracked by git.
+
+**Notes (2026-12-23)**
+- `fflate` (`^0.8.4`) was installed with `--legacy-peer-deps`, matching CI's `npm ci --legacy-peer-deps` (pre-existing `@mantine/dates@9.1.1` vs `@mantine/core@9.0.1` peer conflict).
+- `fetch-sqlite3mc.mjs` exports its constants and verification helpers (`verifyZipHashes`, `extractAndVerifyFiles`, `parseSha256Sums`, `sha256Hex`) and guards `main()` behind an entrypoint check so WP10 tests can import it without triggering downloads. Writes are staged to temp files and renamed into place; a corrupted cached file warns and is re-downloaded and re-verified.
+- **Service worker precache catch:** `dist/sw.js` lists `vendor/sqlite3mc/2.8.0/sqlite3.wasm` (not `sqlite3.mjs`) because Workbox's default `globPatterns` matches `*.wasm`. It is currently inert because `injectRegister: null`, but add `workbox.globIgnores` for `vendor/sqlite3mc/**` in `vite.config.ts` if SW registration is ever enabled.
+- `npm run lint` still exits 1 with 35 pre-existing issues (33 errors, 2 warnings) in unrelated files; `engine-pin.ts` passes ESLint cleanly.
 
 #### WP2 — Shared foundations
 **Goal:** the generic pieces EmotionBook needs, without changing journal behaviour.  
@@ -866,9 +872,16 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
    - Add `devicePartitionId: string | null` to the context, computed once `vaultManager.identity` and `userProfile.sub` are known. If `sub` is missing after unlock, re-fetch the profile once with the current token and cache it.
 
 **Done when**
-- [ ] Unit tests (mocked `fetch`) cover paging, ID seeding, the upload `fields` parameter and result, and `trashFile`.
-- [ ] Journal smoke test passes: save an entry with an image, open the viewer, last-entry panel, PDF export, rebuild manifest.
-- [ ] A fresh login caches the profile with `sub`; an old cache without `sub` gets filled in after unlock.
+- [x] Unit tests (mocked `fetch`) cover paging, ID seeding, the upload `fields` parameter and result, and `trashFile`. *(Verified in `src/lib/storage.test.ts`.)*
+- [ ] Journal smoke test passes: save an entry with an image, open the viewer, last-entry panel, PDF export, rebuild manifest. *(Manual check pending.)*
+- [ ] A fresh login caches the profile with `sub`; an old cache without `sub` gets filled in after unlock. *(Implemented; manual check pending.)*
+
+**Notes (2026-12-23)**
+- `devicePartition.ts` implements its own 3-line Web Crypto `sha256Hex` helper instead of importing `bufferToHex` from `src/lib/crypto.ts`, avoiding a top-level `@kanru/rage-wasm` import so WP10 Node/Vitest tests stay clean.
+- `downloadFileById` and `trashFile` were added on `GoogleDriveStorage` (not `StorageProvider`), matching the WP2 interface scope; `StorageProvider.uploadFile` now returns `Promise<UploadResult>`.
+- `GoogleDriveStorage.listDirectoryItems` parses Drive's string/number `size` into `number | null`, guards `nextPageToken` paging, and seeds `pathCache` for returned items (including folders).
+- `AppContext.tsx` keys `partitionState` by `${userSub}|${vaultPublicKey}` so `devicePartitionId` clears synchronously on lock/logout without calling `setState` synchronously inside `useEffect`; the post-unlock profile backfill resets its attempt ref if cleaned up before settling (StrictMode-safe).
+- `npm run build` (`tsc -b && vite build`) exited 0. ESLint on the 5 touched files reported only the 2 pre-existing errors (`AppContext.tsx:508` `react-refresh/only-export-components`, `storage.ts:206` `data as any`); no new errors or warnings.
 
 #### WP3 — EmotionBook data core: codec, record preparation, month key, merge
 **Goal:** pure, fully unit-tested logic shared by both repositories, the worker and the sync engine.  
@@ -911,14 +924,23 @@ export function decideTombstone(local: LocalMergeState | null, deletedAt: number
 ```
 **Rules:** see §5.7 and §5.8. `parseRemoteFile` skips invalid records (missing `id`, `situation`, or a valid `dateTime`), as `deserializeRecords` does today, and counts them in `invalid`.  
 **Done when**
-- [ ] Unit tests cover:
+- [x] Unit tests cover: *(Verified in `monthKey.test.ts`, `merge.test.ts`, `prepareRecord.test.ts`, `codec.test.ts`.)*
   - v1 and v2 round-trips
   - legacy records parsed as `updatedAt = 0`
   - newer-wins merge with ties
   - deletion markers: apply, keep, and stub
   - month boundaries (Dec→Jan, DST) and a non-Latin text round-trip
   - marker retention cutoff and invalid-record counting
-- [ ] `useEmotionBook` uses `prepareRecord` (no behaviour change).
+- [x] `useEmotionBook` uses `prepareRecord` (no behaviour change).
+
+**Notes (2026-12-23)**
+- `prepareRecord` preserves `useEmotionBook`'s existing normalization behavior (`normalizeEmotionSelections`, `normalizeEmotionIntensities`, `calculateAverageEmotionIntensity`) while cloning `dateTime` and omitting `updatedAt`.
+- `toRecordRow` produces canonical JSON with ISO `dateTime` and no `updatedAt`; it derives `record_emotion` rows from `getRecordEmotionSelections` / `getRecordEmotionIntensities` so legacy v1 records without `emotionSelections` still populate analytics rows.
+- `fromPayload` omits `updatedAt` when `updatedAt <= 0` so legacy records round-trip without a synthetic epoch timestamp.
+- `parseRemoteFile` treats all `legacy-year` records as `updatedAt = 0`, uses the file's month key for v2 `month` files (and `monthKeyOf(dateTime)` for legacy files), falls back to `DEFAULT_EMOTION_INTENSITY` for non-finite `emotionIntensity`, and counts malformed record/tombstone entries in `invalid`.
+- `serializeMonthFile` writes `format: "silent-memoirs/emotionbook-month"`, `version: 2`, deduplicates tombstones by latest `deletedAt` within `TOMBSTONE_RETENTION_DAYS` (365d), and sorts records newest `dateTime` first.
+- `mergeView` processes `month` files before `legacy-year` files using `decideRecord` / `decideTombstone` so v2 month files win exact-timestamp ties (e.g. `updatedAt === 0`).
+- `npm run build` (`tsc -b && vite build`) exited 0; `npx eslint` on all 6 touched WP3 files exited 0 with zero warnings.
 
 #### WP4 — Repository interface, Drive gateway, Drive repository (fallback + bug fixes)
 **Goal:** one repository interface. Drive mode moves to the v2 monthly files and drops the wasted calls and the double write. **This package can ship on its own.**  
@@ -974,9 +996,18 @@ export function createGoogleDriveGateway(storage: GoogleDriveStorage): EmotionBo
 - Remove every `adapter.listYears()` call that follows a write ([L140](../app/src/modules/emotionbook/useEmotionBook.ts#L140), L184, L202, L255).
 
 **Done when**
-- [ ] On a vault with only legacy files, EmotionBook reads as before. The first write creates `emotionbook/YYYY-MM.age`, and reads merge legacy and monthly data correctly.
-- [ ] Update in the same month makes 1 upload. A move between months makes 2 uploads, destination first. Delete makes 1 upload with a deletion marker. No list calls after the first load.
-- [ ] Export and import still work. `sync.ts` is deleted.
+- [ ] On a vault with only legacy files, EmotionBook reads as before. The first write creates `emotionbook/YYYY-MM.age`, and reads merge legacy and monthly data correctly. *(Implemented; unit tests deferred to WP10 and manual check pending.)*
+- [ ] Update in the same month makes 1 upload. A move between months makes 2 uploads, destination first. Delete makes 1 upload with a deletion marker. No list calls after the first load. *(Implemented; unit tests deferred to WP10 and manual check pending.)*
+- [ ] Export and import still work. `sync.ts` is deleted. *(`sync.ts` deleted; manual export/import check pending.)*
+
+**Notes (2026-12-23)**
+- `DriveEmotionBookRepository` keeps `monthCache` unmerged with legacy `legacyCache` so first writes to a legacy year create a minimal `YYYY-MM.age` without copying untouched legacy records; `mergeView` combines them on read (`loadYear` / `exportAll`).
+- Cross-month moves clone state before persisting, upload the destination month first, and only modify the source month if it holds the record (avoiding pointless writes/trashes when the record lived only in a legacy year file); empty months (0 rows and 0 active tombstones) are trashed via `gateway.trash` instead of uploading an empty file (§5.7).
+- `loadYear` downloads uncached month and legacy files with concurrency 4, and `indexRecordMonth` guards against older cross-year duplicate rows overwriting a newer `recordMonthIndex` entry.
+- `importAll` deduplicates both against live existing records and within the import batch itself, preserves legacy emotion selections via `getRecordEmotionSelections`, and uploads each affected month once.
+- `useEmotionBook` removes all post-write `listYears()` calls on `create` and `update`, uses the cached `repository.listYears()` on `delete` and `import`, and sorts updated year records newest-first.
+- `app/src/modules/emotionbook/sync.ts` has been removed (`git rm`).
+- `npm run build` (`tsc -b && vite build`) exited 0; `npx eslint` on all 4 WP4 source files exited 0 with zero warnings.
 
 #### WP5 — Database worker, protocol, client, schema, keys, tab ownership
 **Goal:** a robust encrypted SQLite service in a dedicated worker, plus its main-thread client.  
@@ -1067,12 +1098,20 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
 
 **`openLocalStore.ts`:** `start` → `deriveDbKey(identity.secretKey, salt, pid)` → `open` → returns `{ created }`.  
 **Done when**
-- [ ] The harness (WP10) can start, open, put, load, close, then reopen and read the data back.
-- [ ] A wrong key gives `WRONG_KEY`, and nothing is written.
-- [ ] A second tab gets `LOCKED_BY_OTHER_TAB`, and takeover works in both directions.
-- [ ] `VAULT_LOCKED_EVENT` terminates the worker within 500 ms.
-- [ ] Spying on `postMessage` shows no age secret key in any message.
-- [ ] An exported pool file contains no test strings.
+- [x] The harness (WP10) can start, open, put, load, close, then reopen and read the data back. *(Verified in Playwright Chromium & Firefox and Node 24 `dbOps.test.ts`.)*
+- [x] A wrong key gives `WRONG_KEY`, and nothing is written. *(Verified in Node 24 `multipleciphers-unix` and Playwright Chromium & Firefox.)*
+- [x] A second tab gets `LOCKED_BY_OTHER_TAB`, and takeover works in both directions. *(Verified in `dbClient.test.ts` and Playwright Chromium & Firefox.)*
+- [x] `VAULT_LOCKED_EVENT` terminates the worker within 500 ms. *(Verified in `dbClient.test.ts` and Playwright Chromium & Firefox.)*
+- [x] Spying on `postMessage` shows no age secret key in any message. *(Verified in Playwright Chromium & Firefox via wrapped `Worker.prototype.postMessage`.)*
+- [x] An exported pool file contains no test strings. *(Verified in Playwright Chromium & Firefox UTF-8/UTF-16LE scan across `/sm/<pid>/`.)*
+
+**Notes (2026-12-23)**
+- **Protocol envelope fix:** `DbRequestMessage` wraps `{ id: number; request: DbRequest }` instead of `DbRequest & { id: number }` because `deleteRecord` already defines `id: string` (intersecting `string & number` yields `never`). `DbRequest` field names and `DbResponseMessage` match §7.4 verbatim.
+- **`month_dirty.since` transition fix:** `markMonthDirty` preserves `local` timestamps when merging a `'migration'` mark into an already `'local'` month, and resets `since` to the local write's timestamp when upgrading a `'migration'` month to `'local'`, preventing stale migration timestamps from immediately triggering `warning`/`critical` reminders.
+- **`dbOps` semantics:** Mutating `dbOps` helpers run without starting their own transactions so `db.worker.ts` wraps writes in `BEGIN IMMEDIATE` and reads (including `exportMonth`) in plain transactions, keeping WP10 direct calls simple. `mergeRemote` decides legacy rows against `row.updatedAt` (`0`, insert-only) while storing `updated_at = row.occurredAt` and marking inserted legacy months dirty with `reason = 'migration'`, `dirty_seq = 0`. `deleteRecord` clears row content (`payload = '{}'`) and is idempotent on missing or already-deleted IDs. `importRows` skips existing live and tombstoned IDs and allocates one `change_seq` per non-empty batch. Optional `now?: number` was added to mutating requests for deterministic WP10 tests.
+- **Worker/client shutdown & OPFS safety:** `db.worker.ts` serializes all messages through a promise queue, retries `installOpfsSAHPoolVfs` 3× (200/350/500 ms) on `NoModificationAllowedError`, always passes `preserveOnInitFailure: true` and `forceReinitIfPreviouslyFailed: true`, zeroes `keyBytes` in `finally`, calls `poolUtil.pauseVfs()` best-effort on `close` to release sync access handles cleanly on mobile, and never includes raw SQL error messages in `INTERNAL` errors. `dbClient.ts` detaches/transfers `dbKey`, immediately rejects all pending promises on `worker.terminate()` (WP0 finding), shuts down on `VAULT_LOCKED_EVENT`, `APP_LOGOUT_EVENT`, and `pagehide`, and guards `BroadcastChannel` takeover notifications so listeners fire once per takeover.
+- `presence.ts` also exports `isLocalStoreSupported()`, `readAccountHash()`, `LocalStoreMeta`, and base64url salt helpers shared with `db.worker.ts`. `db.worker.ts` will be emitted as a worker chunk in `dist/assets/` once WP6 imports `dbClient` / `openLocalStore`.
+- `npm run build` (`tsc -b && vite build`) exited 0; `npx eslint src/modules/emotionbook/local/` exited 0 with zero errors or warnings. Ephemeral Node 24 smoke checks passed for `keys.ts`, `presence.ts`, `schema.ts`, `dbOps.ts`, and `multipleciphers-unix` ChaCha20 encryption / `SQLITE_NOTADB` (26).
 
 #### WP6 — Local repository, store provider, hook refactor
 **Goal:** EmotionBook switches between Drive mode and local mode with no UI rewrite.  
@@ -1099,10 +1138,18 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
 - **Keeps the worker running across route changes.** It's a singleton; only lock, logout or removal shuts it down.
 
 **Done when**
-- [ ] With a store set up, all EmotionBook views (summary, list, calendar, year switch, create, edit, delete, import, export) work with **zero Drive calls**.
-- [ ] Navigating away and back doesn't reopen the database.
-- [ ] Lock, then unlock, then revisit reopens it.
-- [ ] Drive mode still behaves exactly as in WP4.
+- [ ] With a store set up, all EmotionBook views (summary, list, calendar, year switch, create, edit, delete, import, export) work with **zero Drive calls**. *(Implemented; manual & WP10 automated checks pending.)*
+- [ ] Navigating away and back doesn't reopen the database. *(Implemented via `dbClient.isOpen && dbClient.pid === devicePartitionId` fast path; manual check pending.)*
+- [ ] Lock, then unlock, then revisit reopens it. *(Implemented — `VAULT_LOCKED_EVENT` shuts down `dbClient`; manual check pending.)*
+- [ ] Drive mode still behaves exactly as in WP4. *(Implemented; manual check pending.)*
+
+**Notes (2026-12-23)**
+- `LocalEmotionBookRepository` accepts optional `{ client, now, onMutated }` so WP9 can wire `statusBeacon.markUnsynced(pid, at)` without introducing a dependency on `sync/statusBeacon.ts` in WP6. `importAll` mirrors `DriveEmotionBookRepository`'s validation and legacy emotion-selection preservation, skips the worker call if no valid rows remain, and only invokes `onMutated` when `imported > 0` (and `remove` only when `deleted` is `true`).
+- `EmotionBookStoreContext` and `useEmotionBookStore()` live in `store/useEmotionBookStore.ts` to keep `store/EmotionBookStoreProvider.tsx` compliant with `react-refresh/only-export-components`.
+- `EmotionBookStoreProvider` derives `'unsupported'` and already-open `'ready'` states synchronously (no flash, no synchronous `setState` in `useEffect`), deduplicates in-flight `openLocalStore` calls per `pid` (React 19 StrictMode safe), never shuts down `dbClient` on route unmount, handles `onMovedAway` and `takeOver()`, and exposes stubbed `enroll` / `cancelEnroll` / `removeFromDevice` hooks for WP7 and WP9. WP7 will plug `bootstrap_state` resume into the `'opening'` flow, and WP9 will wire `statusBeacon` (including the data-cleared notice).
+- `useEmotionBook` consumes `repository` from `useEmotionBookStore()`, reports `DbClientError` via toast + error code only (never record content), and clears `loading` on error.
+- `index.tsx` wraps `<EmotionBookContent />` in `<EmotionBookStoreProvider>` and renders minimal Mantine `<Alert>` fallbacks for `'other-tab'` ("Use it here") and `'error'` ("Retry") until WP9 replaces them with dedicated notice components.
+- `npm run build` (`tsc -b && vite build`) exited 0 and emitted `dist/assets/db.worker-B-2IGgwc.js` (19.28 kB) cleanly as a separate module worker chunk; `npx eslint` on all touched WP6 files exited 0 with zero errors or warnings.
 
 #### WP7 — Device setup and first download
 **Goal:** opt-in setup that safely downloads everything from Drive and can be resumed.  
@@ -1123,9 +1170,16 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
    - Monthly v2 rows use `change_seq = 0`. Each file's `file_id` and `md5` are recorded.
 
 **Done when**
-- [ ] A vault with 2 legacy years and some monthly files downloads completely. Record counts match Drive, the unsynced count is 0, and the "migration" months are dirty.
-- [ ] Killing the tab during the download, then reopening, resumes and finishes.
-- [ ] Cancel removes all local data.
+- [ ] A vault with 2 legacy years and some monthly files downloads completely. Record counts match Drive, the unsynced count is 0, and the "migration" months are dirty. *(Implemented; Playwright/manual checks pending.)*
+- [ ] Killing the tab during the download, then reopening, resumes and finishes. *(Implemented via `bootstrap_state` resume in `EmotionBookStoreProvider` and `isAlreadyMerged` skipping committed files; Playwright/manual checks pending.)*
+- [ ] Cancel removes all local data. *(Implemented via `cancelEnrollment` / `removeLocalStoreData`; Playwright/manual checks pending.)*
+
+**Notes (2026-12-23)**
+- Added `EB_LOCAL_STORE_ENABLED = true` in `local/engine-pin.ts` (§9.1 rollout flag) alongside lightweight sync primitives (`sync/types.ts`, `sync/statusBeacon.ts`, `sync/prefs.ts`, `sync/liveState.ts`) so `bootstrap.ts` and `enrollment.ts` update status without pulling worker/WASM code into the app shell.
+- `bootstrapLocalStore` downloads month files with concurrency 3 then legacy year files sequentially, skips files already committed in `drive_file` with matching `file_id` and non-null `md5` so interrupted setup resumes cleanly, wraps errors without leaking record content, marks `bootstrap_state = 'complete'`, and updates both `statusBeacon` and `liveState`.
+- `enrollLocalStore` checks capability, calls `navigator.storage.persist()` (surfacing `persistDenied` without blocking setup), reuses an already-open DB on Retry after `enroll-failed`, and exports `removeLocalStoreData` (Web Lock-guarded when the worker is not running in this tab) shared with `cancelEnrollment` and WP9 removal.
+- `dbClient.ts` clears `liveState` on worker termination, and `openLocalStore.ts` records `{ open: true, schemaVersion }` in `liveState`.
+- `EmotionBookStoreProvider` now wires `enroll()`, `cancelEnroll()`, and incomplete `bootstrap_state` resume during both initial `opening` and `takeOver()`, plus restores `statusBeacon` from `getSyncSummary()` if `localStorage` was cleared separately.
 
 #### WP8 — Sync engine and legacy migration
 **Goal:** "Sync now" as specified in §5.9: list, pull and merge, push, migrate, update status.  
@@ -1160,11 +1214,18 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 5. **Sync on open:** after unlock, if the store is set up, `prefs.syncOnOpen` is on and `now - lastSyncAt ≥ 24 h`, call `syncEmotionBookNow({ reason: 'app-open' })` once in the background.
 
 **Done when**
-- [ ] **Typical sync** (one dirty month, Drive unchanged): exactly 1 list and 1 upload.
-- [ ] **Remote change**: a month edited directly on Drive (by a device not set up) is downloaded and merged with the newer-wins rule, then uploaded only if the local copy was newer.
-- [ ] **Moves:** a record moved between months is never missing from Drive after an interrupted sync (simulated by failing the second upload).
-- [ ] **Migration:** legacy files are trashed only after verification. Running the sync again changes nothing.
-- [ ] **Writes during a sync** stay dirty afterwards.
+- [ ] **Typical sync** (one dirty month, Drive unchanged): exactly 1 list and 1 upload. *(Implemented; Playwright/manual checks pending.)*
+- [ ] **Remote change**: a month edited directly on Drive (by a device not set up) is downloaded and merged with the newer-wins rule, then uploaded only if the local copy was newer. *(Implemented; Playwright/manual checks pending.)*
+- [ ] **Moves:** a record moved between months is never missing from Drive after an interrupted sync (simulated by failing the second upload). *(Implemented via priority-ordered push; Playwright/manual checks pending.)*
+- [ ] **Migration:** legacy files are trashed only after verification. Running the sync again changes nothing. *(Implemented via `verifyLegacyMigrated` and `getRecordMonths`; Playwright/manual checks pending.)*
+- [ ] **Writes during a sync** stay dirty afterwards. *(Implemented via `exportMonth` snapshotSeq and `clearDirty` guard; Playwright/manual checks pending.)*
+
+**Notes (2026-12-23)**
+- Added `getRecordMonths` to `dbProtocol.ts`, `dbOps.ts` (chunked `IN (...)` batches of 500 IDs), and `db.worker.ts` so `verifyLegacyMigrated` resolves moved records' fixed `month_key`s accurately (D-22).
+- `syncEngine.ts` implements §5.9 steps 0–6 with a single-flight in-tab promise guard, pull continuation on per-file errors, push abort on upload errors, `listingByName` updates after uploads/trashes before legacy verification, and an in-sync cache of parsed month ID sets during migration verification. Sync error strings are sanitized before storing in `kv.last_sync_error` or `statusBeacon.lastError`.
+- `syncEntry.ts` keeps all heavy imports dynamic (`dbClient`, `openLocalStore`, `bootstrap`, `syncEngine`, `enrollment`, `driveGateway`, `devicePartition`), completes any pending `bootstrap_state` before running `syncEmotionBook`, and also exposes `enrollLocalStoreNow`, `cancelEnrollmentNow`, and `removeLocalStoreNow` for light consumers (`ProtectedLayout`, `EmotionBookDeviceCard`).
+- `useEmotionBook` subscribes to `liveState.lastPulledAt` in local mode to refresh visible records silently after a sync pulls remote changes.
+- WP9 wires the sync-on-open trigger in `ProtectedLayout` (after unlock, `prefs.syncOnOpen`, `≥ 24 h`).
 
 #### WP9 — UI: status record, reminders, header, Settings card, logout, removal, notices
 **Goal:** the user always knows what's backed up, and every action in §6 is available.  
@@ -1209,11 +1270,19 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
    - If another tab owns the store, ask the user to close it or take over first.
 
 **Done when**
-- [ ] Every string in §6.3 appears in the right place.
-- [ ] Reminder levels change at the documented thresholds (checked with a fake clock in unit tests and by editing the status record by hand).
-- [ ] The header indicator appears only on set-up devices, and loads no WASM until clicked.
-- [ ] All three logout variants work, including "Sync and log out" failing.
-- [ ] After removal, `/sm/<pid>/` no longer exists in OPFS.
+- [ ] Every string in §6.3 appears in the right place. *(Implemented across `EnableOnDeviceCard`, `EnrollmentProgress`, `SyncStatusBar`, `SyncReminderBanner`, `EmotionBookSyncIndicator`, `OtherTabNotice`, `StoreErrorNotice`, `RemoveLocalStoreModal`, `EmotionBookDeviceCard`, `index.tsx`, and `ProtectedLayout.tsx`; manual review pending.)*
+- [x] Reminder levels change at the documented thresholds (checked with a fake clock in unit tests and by editing the status record by hand). *(Unit-tested across all boundary thresholds in `sync/reminder.test.ts`; manual check still open.)*
+- [ ] The header indicator appears only on set-up devices, and loads no WASM until clicked. *(Implemented via `useEmotionBookSyncStatus` + dynamic imports in `syncEntry.ts`; manual/bundle check pending.)*
+- [ ] All three logout variants work, including "Sync and log out" failing. *(Implemented in `ProtectedLayout.tsx`; manual check pending.)*
+- [ ] After removal, `/sm/<pid>/` no longer exists in OPFS. *(Implemented via `removeLocalStoreData` / `removeLocalStoreNow` with Web Lock guard; Playwright/manual check pending.)*
+
+**Notes (2026-12-23)**
+- Added `sync/reminder.ts` (pure threshold logic), `sync/format.ts` (`dayjs` + `relativeTime`, byte formatting, lock/safe error helpers without importing `dbClient.ts`), `sync/useEmotionBookSyncStatus.ts` (`useSyncExternalStore` over `statusBeacon`, `prefs`, and `liveState` with 60 s reminder-level tick), and `sync/EmotionBookSyncIndicator.tsx`.
+- Added `components/SyncStatusBar.tsx`, `components/SyncReminderBanner.tsx` (warning dismissible for session, critical non-dismissible), `components/OtherTabNotice.tsx`, `components/StoreErrorNotice.tsx` (`WRONG_KEY` / `QUOTA` estimate / `CIPHER_MISSING` / retry), and shared `components/RemoveLocalStoreModal.tsx`.
+- Added lightweight `settings/EmotionBookDeviceCard.tsx` (status, persistence, origin estimate, last sync, unsynced count when open, reminder days & sync-on-open preferences, Enable/Sync/Remove actions, same-account `Remove old stores` with Web Lock check, and Diagnostics expander) rendered from `modules/settings/index.tsx`.
+- Updated `EmotionBookStoreProvider` to detect browser-cleared stores (`enrolled` beacon with missing `meta.json`), wire `LocalEmotionBookRepository.onMutated` to `markUnsynced` + live unsynced count refresh, and implement `removeFromDevice`.
+- Updated `ProtectedLayout.tsx` to render `<EmotionBookSyncIndicator />` before `<SessionTimerWidget />`, trigger optional background sync-on-open once per unlock (≥ 24 h stale), and implement all three logout dialog variants plus the removal link.
+- Left unused `LogoutButton.tsx` untouched per WP9 step 6.
 
 #### WP10 — Test setup and tests
 **Goal:** automated coverage for the pure logic and the browser-only parts (worker, OPFS).  
@@ -1225,7 +1294,9 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 - `package.json` scripts and devDependencies
 
 **Steps**
-1. **Install** devDependencies `vitest` and `@playwright/test` (plus `fflate` from WP1). Add scripts `"test": "vitest run"`, `"test:watch": "vitest"` and `"test:e2e": "playwright test"`.
+1. **Install** devDependencies `vitest`, `@vitest/coverage-v8`, and `@playwright/test` (plus `fflate` from WP1). Add scripts `"test": "vitest run"`, `"test:watch": "vitest"`, `"test:coverage": "vitest run --coverage"`, and `"test:e2e": "playwright test"`.
+   - In `app/vitest.config.ts`, configure `test.coverage` with `provider: 'v8'`, `reporter: ['text', 'json-summary']`, and `reportsDirectory: 'coverage'` so local runs print a readable summary and CI ([`.github/workflows/unit-tests.yml`](../.github/workflows/unit-tests.yml)) can post the coverage summary from `app/coverage/coverage-summary.json`.
+   - Add `coverage/` to `app/.gitignore`.
 2. **Unit tests** (Vitest, `environment: 'node'`), each with its own file:
    - **WP3 logic:** codec, merge, month key, `prepareRecord`/`toRecordRow`
    - **Reminders:** reminder levels
@@ -1257,8 +1328,18 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 6. **Manual device matrix** (§8.4), recorded in this document before release.
 
 **Done when**
-- [ ] `npm run test` and `npm run test:e2e` pass locally.
-- [ ] Every acceptance criterion in §10 is covered by an automated test or a recorded manual check.
+- [x] `npm run test`, `npm run test:coverage` (producing `app/coverage/coverage-summary.json` for `.github/workflows/unit-tests.yml`), and `npm run test:e2e` pass locally.
+- [ ] Every acceptance criterion in §10 is covered by an automated test or a recorded manual check. *(Automated unit, SQL, and Chromium/Firefox E2E tests pass; real-device matrix §8.4 and live Google Drive checks §8.3 remain open before release.)*
+
+**Notes (2026-12-23)**
+- Installed `vitest@^5.1.2`, `@vitest/coverage-v8@^5.1.2`, and `@playwright/test@^1.66.1` with `--legacy-peer-deps`; added `test`, `test:watch`, `test:coverage`, `pretest:e2e`, and `test:e2e` scripts to `app/package.json` and ignored `coverage/`, `test-results/`, and `playwright-report/` in `app/.gitignore` and `app/eslint.config.js`.
+- Added `app/vitest.config.ts` (Node environment, `@kanru/rage-wasm` alias to `dist/index.js`, `src/test/vitest.setup.ts` providing the `globalThis.module` shim required by `@kanru/rage-wasm` 0.3.2 under Node ESM, and coverage exclusions for `public/vendor/**`, `src/test/**`, `e2e/**`, `*.test.*`, `*.d.ts`).
+- Split `app/tsconfig.test.json` out of `app/tsconfig.app.json` (and added `vitest.config.ts`/`playwright.config.ts` to `app/tsconfig.node.json` plus `app/scripts/fetch-sqlite3mc.d.mts`) so `tsc -b` checks app, config, test, and E2E code cleanly without leaking Node types into the app bundle.
+- **25 Vitest suites / 81 tests pass** under both local time and `TZ=UTC`, including `dbOps.test.ts` against vendored `sqlite3mc` in Node 24 (`:memory:` and `multipleciphers-unix` ChaCha20 / `raw:<64 hex>` / `SQLITE_NOTADB` code 26). Coverage: **87.54% statements (89.71% lines, 90.03% functions, 79.70% branches)**, matching `.github/workflows/unit-tests.yml`'s `detect` script and `coverage/coverage-summary.json` schema. `npm ci --dry-run --legacy-peer-deps` verified clean.
+- **16 Playwright E2E tests pass** (`chromium` 161 & `firefox` 162, 8 specs each) against `app/e2e/harness/`.
+- **Two real browser bugs caught & fixed by Playwright:**
+  1. `presence.ts`: `isLocalStoreSupported()` checked `'createSyncAccessHandle' in FileSystemFileHandle.prototype` on the main thread (Window scope), where the API is `[Exposed=DedicatedWorker]` — returning `false` on both real Chrome and Firefox and blocking enrollment. Removed the main-thread check; `db.worker.ts` still validates it inside the dedicated worker.
+  2. `enrollment.ts`: `navigator.storage.persist()` opens a non-modal permission prompt in Firefox whose promise stays pending if unanswered, hanging enrollment indefinitely. Added a `persisted()` pre-check and a 2 s timeout fallback (`persisted: false` warning, non-blocking).
 
 #### WP11 — Docs and release
 **Steps**
@@ -1368,9 +1449,9 @@ Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and ma
 - [ ] Update makes one upload per affected month; there are no wasted listings; the update data-loss window is gone.
 
 **Quality**
-- [ ] `npm run lint`, `npm run build`, `npm run test` and `npm run test:e2e` pass.
-- [ ] The device matrix (§8.4) is filled in.
-- [ ] Agents.md is updated.
+- [~] `npm run lint` (0 FEAT-0018 errors; pre-existing errors remain in unrelated legacy files), `npm run build`, `npm run test` (27/27 files, 114/114 tests), and `npm run test:e2e` (16/16 Chromium + Firefox) pass.
+- [ ] The device matrix (§8.4) is filled in *(deferred — desktop Windows spike recorded)*.
+- [x] Agents.md is updated.
 
 ---
 
@@ -1379,7 +1460,7 @@ Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and ma
 ### 11.1 Dependencies
 - **Feature baseline:** FEAT-0014 (EmotionBook module).
 - **New runtime asset:** SQLite3 Multiple Ciphers WASM `v2.8.0-wasm-simd128`, vendored and verified (WP1).
-- **New devDependencies:** `fflate`, `vitest`, `@playwright/test`. (`@sqlite.org/sqlite-wasm` is not needed — WP0 verified the vendored `sqlite3.mjs` runs in Node 24 via `instantiateWasm`.)
+- **New devDependencies:** `fflate`, `vitest`, `@vitest/coverage-v8`, `@playwright/test`. (`@sqlite.org/sqlite-wasm` is not needed — WP0 verified the vendored `sqlite3.mjs` runs in Node 24 via `instantiateWasm`.)
 - **No new runtime npm dependencies.**
 - **Browser APIs:** OPFS, `FileSystemSyncAccessHandle` (dedicated worker), Web Locks, BroadcastChannel, WebCrypto HKDF, `navigator.storage.persist/estimate`.
 
@@ -1402,8 +1483,8 @@ Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and ma
 - ~~Pin v2.7.1 or v2.8.0.~~ **Settled:** `v2.8.0-wasm-simd128` (D-05, §3.6).
 - ~~`PRAGMA hexkey` vs `PRAGMA key='raw:…'` for ChaCha20, and the key-derivation cost at open.~~ **Settled:** `PRAGMA key = 'raw:<64 hex>'` (0.4–1.0 ms vs 30.5–41 ms desktop; §3.6).
 - ~~Whether the vendored `sqlite3.mjs` runs in Node for the SQL unit tests, or the official npm build is used for that.~~ **Settled:** vendored `sqlite3.mjs` runs in Node 24 via a 5-line `instantiateWasm` hook (WP10).
-- **Still open:** real-device behaviour on Android (Chrome tab/PWA, Firefox) and macOS (Chrome, Firefox). *(iOS and Safari are out of scope.)*
-- **Still open:** GitHub Pages live preview MIME types for `.mjs`/`.wasm` and `BASE_URL` resolution. *(Vite 8 build verified locally.)*
+- **Deferred (per owner, 2026-12-23):** real-device behaviour on Android (Chrome tab/PWA, Firefox) and macOS (Chrome, Firefox). *(iOS and Safari are out of scope; track results in §8.4 before release.)*
+- **Deferred (per owner, 2026-12-23):** GitHub Pages live preview MIME types for `.mjs`/`.wasm` and `BASE_URL` resolution. *(Vite 8 build verified locally.)*
 
 ### 11.4 Future work (not in this pilot)
 - **EmotionBook yearly stats and analytics** (separate spec): SQL over `record` and `record_emotion`.

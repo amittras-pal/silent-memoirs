@@ -13,6 +13,7 @@ interface Props {
   record: ThoughtRecord;
   onEdit: (record: ThoughtRecord) => void;
   onDelete: (record: ThoughtRecord) => void;
+  actionsDisabled?: boolean;
 }
 
 function intensityColor(value: number): string {
@@ -21,7 +22,12 @@ function intensityColor(value: number): string {
   return 'red';
 }
 
-export function EmotionRecordCard({ record, onEdit, onDelete }: Props) {
+export function EmotionRecordCard({
+  record,
+  onEdit,
+  onDelete,
+  actionsDisabled = false,
+}: Props) {
   const taxonomy = useEmotionTaxonomy();
   const selections = getRecordEmotionSelections(record);
   const avgIntensity = calculateAverageEmotionIntensity(record.emotionIntensities, record.emotionIntensity);
@@ -51,10 +57,21 @@ export function EmotionRecordCard({ record, onEdit, onDelete }: Props) {
           </Badge>
         </Group>
         <Group gap={4}>
-          <ActionIcon variant="subtle" size="sm" onClick={() => onEdit(record)}>
+          <ActionIcon
+            variant="subtle"
+            size="sm"
+            disabled={actionsDisabled}
+            onClick={() => onEdit(record)}
+          >
             <IconEdit size={16} />
           </ActionIcon>
-          <ActionIcon variant="subtle" size="sm" color="red" onClick={() => onDelete(record)}>
+          <ActionIcon
+            variant="subtle"
+            size="sm"
+            color="red"
+            disabled={actionsDisabled}
+            onClick={() => onDelete(record)}
+          >
             <IconTrash size={16} />
           </ActionIcon>
         </Group>

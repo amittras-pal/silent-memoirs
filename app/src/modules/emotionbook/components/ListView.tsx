@@ -14,6 +14,7 @@ interface Props {
   onPageSizeChange: (size: number) => void;
   onEdit: (record: ThoughtRecord) => void;
   onDelete: (record: ThoughtRecord) => void;
+  actionsDisabled?: boolean;
 }
 
 export function ListView({
@@ -26,6 +27,7 @@ export function ListView({
   onPageSizeChange,
   onEdit,
   onDelete,
+  actionsDisabled = false,
 }: Props) {
   if (records.length === 0) {
     return (
@@ -43,6 +45,7 @@ export function ListView({
           record={r}
           onEdit={onEdit}
           onDelete={onDelete}
+          actionsDisabled={actionsDisabled}
         />
       ))}
       <Group justify="space-between" mt="sm">

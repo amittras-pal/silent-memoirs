@@ -37,6 +37,7 @@ export interface ThoughtRecord {
   coreEmotion?: string;
   secondaryEmotion?: string;
   tertiaryEmotion?: string;
+  updatedAt?: string;
 }
 
 export interface EmotionBookYearFile {
@@ -70,14 +71,18 @@ type ThoughtRecordIntensityShape = Pick<
   | 'tertiaryEmotion'
 >;
 
-function sanitizeEmotionId(emotionId?: string): string | undefined {
-  const trimmed = emotionId?.trim();
+function sanitizeEmotionId(emotionId?: unknown): string | undefined {
+  if (typeof emotionId !== 'string') return undefined;
+  const trimmed = emotionId.trim();
   return trimmed ? trimmed : undefined;
 }
 
 function normalizeEmotionIntensityValue(
-  intensity: number | string | null | undefined
+  intensity: unknown
 ): number | null {
+  if (typeof intensity !== 'number' && typeof intensity !== 'string') {
+    return null;
+  }
   const numericIntensity = Number(intensity);
   if (!Number.isFinite(numericIntensity)) {
     return null;
@@ -95,8 +100,9 @@ export function normalizeEmotionIntensities(
 
   const uniqueIntensities = new Map<string, number>();
   for (const entry of intensities) {
-    const emotionId = sanitizeEmotionId(entry?.emotionId);
-    const intensity = normalizeEmotionIntensityValue(entry?.intensity);
+    if (!entry || typeof entry !== 'object') continue;
+    const emotionId = sanitizeEmotionId(entry.emotionId);
+    const intensity = normalizeEmotionIntensityValue(entry.intensity);
     if (!emotionId || intensity === null || uniqueIntensities.has(emotionId)) {
       continue;
     }
@@ -113,7 +119,7 @@ export function normalizeEmotionIntensities(
 export function normalizeEmotionSelection(
   selection?: EmotionSelection | null
 ): EmotionSelection | null {
-  if (!selection) return null;
+  if (!selection || typeof selection !== 'object') return null;
 
   const coreEmotion = sanitizeEmotionId(selection.coreEmotion);
   const secondaryEmotion = sanitizeEmotionId(selection.secondaryEmotion);

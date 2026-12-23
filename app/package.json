@@ -1,13 +1,21 @@
 {
   "name": "silent-memoirs",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
+    "vendor:sqlite3mc": "node scripts/fetch-sqlite3mc.mjs",
+    "predev": "npm run vendor:sqlite3mc",
     "dev": "vite --force",
+    "prebuild": "npm run vendor:sqlite3mc",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "pretest:e2e": "npm run vendor:sqlite3mc",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@kanru/rage-wasm": "^0.3.2",
@@ -36,13 +44,16 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.12.2",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
+    "fflate": "^0.8.4",
     "globals": "^17.4.0",
     "postcss": "^8.5.9",
     "postcss-preset-mantine": "^1.18.0",
@@ -50,6 +61,7 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.58.0",
     "vite": "^8.0.4",
-    "vite-plugin-pwa": "^1.2.0"
+    "vite-plugin-pwa": "^1.2.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -15,6 +15,7 @@ interface Props {
   dayRecords: ThoughtRecord[];
   onEditRecord: (record: ThoughtRecord) => void;
   onDeleteRecord: (record: ThoughtRecord) => void;
+  actionsDisabled?: boolean;
 }
 
 interface CalendarDay {
@@ -39,6 +40,7 @@ export function CalendarView({
   dayRecords,
   onEditRecord,
   onDeleteRecord,
+  actionsDisabled = false,
 }: Props) {
   const taxonomy = useEmotionTaxonomy();
 
@@ -156,7 +158,13 @@ export function CalendarView({
             </Text>
           ) : (
             dayRecords.map((r) => (
-              <EmotionRecordCard key={r.id} record={r} onEdit={onEditRecord} onDelete={onDeleteRecord} />
+              <EmotionRecordCard
+                key={r.id}
+                record={r}
+                onEdit={onEditRecord}
+                onDelete={onDeleteRecord}
+                actionsDisabled={actionsDisabled}
+              />
             ))
           )}
         </Stack>
