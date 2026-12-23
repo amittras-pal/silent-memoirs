@@ -104,9 +104,9 @@ The local database is also the foundation for the planned EmotionBook yearly sta
 | NFR-2 | **Portability:** Drive files stay plain JSON inside standard age. |
 | NFR-3 | **Performance:** local save ≤ 50 ms p95 on desktop and ≤ 150 ms on a mid-range phone. EmotionBook renders ≤ 300 ms after the database is open (warm). Database opens ≤ 1 s cold on mobile. |
 | NFR-4 | **Drive cost:** a typical sync is ≤ 2 calls, ≤ 150 quota units and ≤ ~1 MB uploaded. |
-| NFR-5 | **Bundle:** the SQLite files (about 575 KB gzipped) load only when the EmotionBook store is used. |
+| NFR-5 | **Bundle:** the SQLite files (about 582 KB gzipped for `v2.8.0-wasm-simd128`) load only when the EmotionBook store is used. |
 | NFR-6 | **Durability:** unsynced data survives reloads, lock, logout and crashes. A storage start-up failure must never wipe data. |
-| NFR-7 | **Compatibility:** Chrome/Edge 102+, Firefox 111+, Safari and iOS 15.2+ (confirmed in the WP0 spike); otherwise fall back gracefully. |
+| NFR-7 | **Compatibility:** Chrome/Edge 102+ (Android 109+) and Firefox 111+ on Windows, Android and macOS. iOS, Safari and incognito/private windows are out of scope (owner, 2026-12-23); unsupported environments fall back gracefully to Drive mode. |
 
 ---
 
@@ -174,7 +174,7 @@ Source: [Drive quotas](https://developers.google.com/workspace/drive/api/guides/
 | P-2 | COOP `same-origin` interferes with the Google sign-in popup | Even with headers, isolation would break login. `coi-serviceworker` is ruled out. | [Google](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), [coi-serviceworker](https://github.com/gzuidhof/coi-serviceworker) |
 | P-3 | `FileSystemSyncAccessHandle` is only reliably available in **dedicated workers**. Support: Chrome 102 (Android 109), Firefox 111, Safari/iOS 15.2. The `mode` option is Chrome 121+ only. | The database must live in a dedicated worker. | [MDN BCD](https://github.com/mdn/browser-compat-data/blob/main/api/FileSystemFileHandle.json) |
 | P-4 | `opfs-sahpool` is **exclusive to one tab**. `pauseVfs`/`unpauseVfs` exist since SQLite 3.50. | One tab owns the database, with takeover (§5.12). | [SQLite sahpool concurrency](https://sqlite.org/wasm/doc/trunk/persistence.md#vfs-opfs-sahpool-concurrency) |
-| P-5 | By default, a failed `opfs-sahpool` start-up **wipes its storage**. `reserveOnInitFailure` (SQLite ≥ 3.54) prevents this. | Must always set it; requires SQLite ≥ 3.54. | [SQLite persistence](https://sqlite.org/wasm/doc/trunk/persistence.md) |
+| P-5 | By default, a failed `opfs-sahpool` start-up **wipes its storage**. `preserveOnInitFailure` (SQLite ≥ 3.54) prevents this. | Must always set it; requires SQLite ≥ 3.54. (Corrected from typo `reserveOnInitFailure` in WP0.) | [SQLite persistence](https://sqlite.org/wasm/doc/trunk/persistence.md) |
 | P-6 | Browsers don't encrypt OPFS or IndexedDB; the bytes are readable from the profile directory or DevTools. | The app must encrypt the data itself. | [MDN OPFS](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) |
 | P-7 | OPFS is unavailable in Firefox and Safari private windows, and wiped when a Chrome Incognito window closes. | Refuse or warn when setting up; fall back to saving directly to Drive. | [Firefox bug](https://bugzilla.mozilla.org/show_bug.cgi?id=1975760), [WebKit](https://webkit.org/blog/12257/the-file-system-access-api-with-origin-private-file-system/) |
 | P-8 | Safari may delete a site's stored data after 7 days of browser use without visiting it. Home Screen apps are exempt. `persist()` (15.2+) protects against storage pressure but **not** this rule. | Reminders at ≤ 3 days; recommend Home Screen install on iOS. | [WebKit tracking prevention](https://webkit.org/tracking-prevention/), [MDN quotas](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria) |
@@ -187,26 +187,29 @@ Source: [Drive quotas](https://developers.google.com/workspace/drive/api/guides/
 | P-15 | Media uploads and downloads can't be batched. | Process files one by one or with limited concurrency. | [Drive performance](https://developers.google.com/workspace/drive/api/guides/performance#batch-requests) |
 
 ### 3.6 SQLite3 Multiple Ciphers WASM: verified facts
-- **Releases:** [v2.7.1](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.7.1) (2026-11-15) and v2.8.0 (2026-12-10), both built on **SQLite 3.54.1**. Each ships `-wasm.zip`, `-wasm-simd128.zip`, `SHA256SUMS`, and the `.sig`/`.pem` signature files.
-- **Checksum:** `sqlite3mc-2.7.1-sqlite-3.54.1-wasm.zip` has SHA-256 `be082d143a7865d22a1bfa2a66c5fe1d04eff41b8a78a370e942ea6fc0f3afac`, matching the release's `SHA256SUMS`.
-- **Files needed from the zip:**
-  - `sqlite3mc-wasm-3540100/jswasm/sqlite3.mjs`: 445,706 B (94,860 B gzipped)
-  - `sqlite3mc-wasm-3540100/jswasm/sqlite3.wasm`: 1,078,177 B (479,885 B gzipped)
-  - Total: **about 575 KB gzipped**.
-- **JS API present in the build:** `installOpfsSAHPoolVfs` and its options `reserveOnInitFailure` and `forceReinitIfPreviouslyFailed`; `pauseVfs`/`unpauseVfs`, `removeVfs`, `wipeFiles` and `OpfsSAHPoolDb`; `capi.sqlite3mc_vfs_create(name: string, makeDefault: number): number`; and `sqlite3_key`.
-- **WASM loading:** `sqlite3.mjs` finds the WASM file with `new URL('sqlite3.wasm', import.meta.url)`, so both files must be served from the same directory.
+- **Releases:** [v2.7.1](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.7.1) (2026-11-15) and [v2.8.0](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.8.0) (2026-12-10), both built on **SQLite 3.54.1**. Each ships `-wasm.zip`, `-wasm-simd128.zip`, `SHA256SUMS`, and the `.sig`/`.pem` signature files.
+- **Pinned artifact (`v2.8.0-wasm-simd128`, confirmed in WP0):**
+  - `sqlite3mc-2.8.0-sqlite-3.54.1-wasm-simd128.zip` SHA-256: `8a117eed799120ca96e28ae6c5a906d9d12a08261affddbea48513b13e8d0754` (matches release `SHA256SUMS`).
+  - `sqlite3mc-wasm-3540100-simd128/jswasm/sqlite3.mjs`: 445,706 B (95,269 B gzipped), SHA-256 `4eef14ec482818b6261e9df2641cddc8b3e63936df7e59e1fa607e2fe24a7381`
+  - `sqlite3mc-wasm-3540100-simd128/jswasm/sqlite3.wasm`: 1,085,405 B (487,177 B gzipped), SHA-256 `b7c074ce8d2f2ae756793defa3efd3887c961d95f997c8e68d2bcfb3506efd32`
+  - Total: **about 582 KB gzipped** (smaller than baseline `v2.8.0-wasm` at ~591 KB gz).
+  - *Why `v2.8.0` over `v2.7.1`:* fixes `GHSA-r3rv-3mw2-rv5c` (static libsodium symbol collision), verifies the key before hot-journal replay, verifies ChaCha20 page-1 salt, fixes a cipher-config use-after-free, and hard-fails malformed `hexkey` so the connection cannot be used unencrypted.
+  - *Why `wasm-simd128` over baseline `wasm`:* Wasm SIMD128 shipped in Chrome/Edge 91 (desktop & Android) and Firefox 89 (desktop & Android), well below the OPFS floor (Chrome 102 / Android 109 / Firefox 111). Every browser in the target matrix supports it; it is smaller gzipped and improves ChaCha20 performance (especially on Firefox and Android ARM NEON).
+- **JS API present in the build:** `installOpfsSAHPoolVfs` and its options `preserveOnInitFailure` and `forceReinitIfPreviouslyFailed`; `pauseVfs`/`unpauseVfs`, `removeVfs`, `wipeFiles` and `OpfsSAHPoolDb`; `capi.sqlite3mc_vfs_create(name: string, makeDefault: number): number`; and `sqlite3_key`.
+- **WASM loading:** `sqlite3.mjs` finds the WASM file with `new URL('sqlite3.wasm', import.meta.url)`, so both files must be served from the same directory. In Node 24, default `mod.default()` fails (`undici` rejects `fetch('file:///...')`), but passing an `instantiateWasm` hook with `fs.readFileSync('sqlite3.wasm')` works cleanly (WP10).
 - **Cipher wrapper is required:**
   - Without it, the cipher pragmas fail with "Encryption is not supported by the VFS".
   - With it: install the pool, call `capi.sqlite3mc_vfs_create('<poolName>', 0)`, then open with `vfs: 'multipleciphers-<poolName>'`.
   - This isn't in the Multiple Ciphers docs; it's documented by a [reference implementation](https://github.com/mmornati/ai-nutrition-coach/blob/main/docs/adr/0005-web-encrypted-store.md) (a third-party design document from October 2026). That project still lists real-device iOS and Android testing as pending.
-- **Keying:**
-  - Run `PRAGMA cipher = 'chacha20'` before keying, then `PRAGMA hexkey = '<hex>'`.
-  - `PRAGMA key = 'raw:<hex>'` skips the internal key derivation and is evaluated in WP0.
-  - A wrong key surfaces as `SQLITE_NOTADB` on the first page read. ([pragmas](https://utelle.github.io/SQLite3MultipleCiphers/docs/configuration/config_sql_pragmas/))
+- **Keying (settled in WP0):**
+  - Run `PRAGMA cipher = 'chacha20'` before keying, then **`PRAGMA key = 'raw:<64 hex>'`**.
+  - `raw:<64 hex>` (identical in binary format to `x'<64 hex>'`) skips the internal 64,007-iteration KDF (0.4–1.0 ms vs 30.5–41 ms for `PRAGMA hexkey` on desktop), which is safe because `dbKey` is already a 256-bit HKDF-SHA256 output. Short raw keys fail with `SQLITE_ERROR`.
+  - **`raw:` and `hexkey` files are not interchangeable**, so all opens must use `PRAGMA key = 'raw:<64 hex>'`.
+  - A wrong key surfaces as `SQLITE_NOTADB` (result code 26) on the first page read. ([pragmas](https://utelle.github.io/SQLite3MultipleCiphers/docs/configuration/config_sql_pragmas/))
 - **`installOpfsSAHPoolVfs` options:**
   - `name` and `directory`: each pool needs its own; the directory may contain several path levels, and **no other files may be placed in it**.
   - `initialCapacity`: default 6; must be at least twice the number of database files.
-  - Also `clearOnInit`, `forceReinitIfPreviouslyFailed` and `reserveOnInitFailure`.
+  - Also `clearOnInit`, `forceReinitIfPreviouslyFailed` and `preserveOnInitFailure` (**not** `reserveOnInitFailure` — corrected in WP0).
 
 ### 3.7 Pre-existing issues found during the evaluation
 
@@ -235,7 +238,7 @@ Source: [Drive quotas](https://developers.google.com/workspace/drive/api/guides/
 | D-02 | The local engine is **SQLite (WASM)**. (Owner) | The planned yearly stats and analytics need SQL. | IndexedDB: simpler, but no SQL, and encrypting each record would block queries |
 | D-03 | **Encrypt the whole database** (every page) with **SQLite3 Multiple Ciphers**, cipher **ChaCha20-Poly1305**. | SQL keeps working over encrypted storage. The cipher detects tampered pages. Official WASM builds exist (§3.6). | Encrypting each record with AES-GCM (breaks SQL). SQLCipher (only third-party WASM builds). PowerSync's wa-sqlite + Multiple Ciphers fork (depends on a fork). |
 | D-04 | Storage layer: **`opfs-sahpool`**, wrapped with `sqlite3mc_vfs_create`. | Needs no COOP/COEP headers (P-1, P-2), and is the fastest OPFS option. | The `opfs` VFS (needs cross-origin isolation). `coi-serviceworker` (breaks the sign-in popup and Google profile images). wa-sqlite `OPFSCoopSyncVFS` (supports multiple tabs, but encryption needs a forked build). |
-| D-05 | Pin the **official Multiple Ciphers v2.7.1 WASM release (SQLite 3.54.1)**, downloaded at build time, verified by SHA-256 and git-ignored. | Supply-chain control. SQLite ≥ 3.54 is needed for `reserveOnInitFailure`. | Third-party npm package. Committing the binaries. v2.8.0 (12 days old at planning time; revisit in WP0). |
+| D-05 | Pin the **official Multiple Ciphers `v2.8.0-wasm-simd128` release (SQLite 3.54.1)**, downloaded at build time, verified by SHA-256 and git-ignored. (Updated from `v2.7.1` in WP0.) | Supply-chain control. SQLite ≥ 3.54 is needed for `preserveOnInitFailure`. `v2.8.0` fixes `GHSA-r3rv-3mw2-rv5c`, hot-journal key verification, page-1 salt check, cipher-config UAF and malformed `hexkey` handling. SIMD128 is supported across the entire target matrix (Chrome 91+, Firefox 89+) and is smaller gzipped (~582 vs ~591 KB). | Third-party npm package. Committing the binaries. `v2.7.1` (superseded). Baseline `v2.8.0-wasm` (larger; only needed for pre-SIMD browsers outside our target matrix). |
 | D-06 | The database runs in a **dedicated module worker**. **Age encryption stays on the main thread.** | Sync access handles exist only in dedicated workers (P-3). The age secret key never leaves the main thread. | Decrypting Drive files inside the worker, which would mean sending it the age secret key |
 | D-07 | **Database key = HKDF-SHA256(age secret key, random per-store salt, info including the store ID)**, derived at unlock and never stored. | Independent of the password, so password changes and recovery-key unlocks don't affect it. Deleting the salt makes any leftover bytes undecryptable. | A password-derived key (breaks on password change). A fixed salt (no way to make leftovers undecryptable). A stored, wrapped random data key (more complexity). |
 | D-08 | **One store per account and vault.** Store ID (`pid`) = first 32 hex characters of `SHA-256("sm/v1\|" + googleSub + "\|" + vaultPublicKey)`, with its own pool name and OPFS directory. | Isolates accounts; a re-created vault gets a new store. | One store for everyone. A store ID from the Google account (`sub`) alone. |
@@ -248,8 +251,8 @@ Source: [Drive quotas](https://developers.google.com/workspace/drive/api/guides/
 | D-15 | **One tab owns the database** (a Web Lock held by the worker), with an explicit "Use it here" takeover. | `opfs-sahpool` is exclusive to one tab (P-4); this is the simplest correct behaviour. | An owner tab that relays other tabs' requests. `OPFSCoopSyncVFS`. |
 | D-16 | **Devices not set up, or unsupported, keep saving directly to Drive**, reading and writing the v2 monthly files, with today's bugs fixed. | "First launch behaves as today", plus a fallback for private windows. | Read-only on those devices. An in-memory SQLite database. |
 | D-17 | **Setup is opt-in per device** ("trust this device"). | Privacy: no lasting copy on shared or untrusted devices. | Setting up every device automatically |
-| D-18 | **Always set `reserveOnInitFailure: true`.** | The default wipes storage when start-up fails (P-5), which is unacceptable with unsynced data. | The default behaviour |
-| D-19 | **An unencrypted status record in localStorage** holds only: set-up flag, last sync time, oldest unsynced time. No counts, no content. | The header indicator and logout dialog must work without loading SQLite. | Reading status only from the encrypted database (loads ~575 KB of WASM on every unlock) |
+| D-18 | **Always set `preserveOnInitFailure: true`.** (Corrected from typo `reserveOnInitFailure` in WP0.) | The default wipes storage when start-up fails (P-5), which is unacceptable with unsynced data. | The default behaviour |
+| D-19 | **An unencrypted status record in localStorage** holds only: set-up flag, last sync time, oldest unsynced time. No counts, no content. | The header indicator and logout dialog must work without loading SQLite. | Reading status only from the encrypted database (loads ~582 KB of WASM on every unlock) |
 | D-20 | **Introduce Vitest** (unit tests) **and Playwright** (browser and worker tests). | No test runner exists; the sync, merge and crypto paths need automated coverage. | Manual testing only |
 | D-21 | **All Drive access for EmotionBook goes through an `EmotionBookDriveGateway`** (list, download, upload, trash). | One place to substitute a fake Drive in tests, and Drive details stay isolated. | Calling `GoogleDriveStorage` directly everywhere |
 | D-22 | **`month_key` (`YYYY-MM`, local time) is fixed when a record is written.** Records from Drive take the month of the file they came from. | Records don't jump between months when the device's time zone changes. | Recomputing the month on every read |
@@ -367,14 +370,14 @@ localStorage (plaintext, D-19)
 - **`pid`:** the first 32 hex characters of `SHA-256("sm/v1|" + googleSub + "|" + vaultPublicKey)`.
 - **`accountHash`:** `SHA-256("sm/account|" + googleSub)`. It lets "remove old stores" offer only stores belonging to the **same** Google account (for example from a re-created vault). Other accounts' stores are never touched.
 - **What counts as "set up":** the presence of `meta.json`. The status record in localStorage is only advisory (it can be cleared on its own).
-- **Pool settings:** pool name `sm-eb-<pid>`, cipher VFS `multipleciphers-sm-eb-<pid>`, `initialCapacity: 6`, `reserveOnInitFailure: true`, `forceReinitIfPreviouslyFailed: true`.
+- **Pool settings:** pool name `sm-eb-<pid>`, cipher VFS `multipleciphers-sm-eb-<pid>`, `initialCapacity: 6`, `preserveOnInitFailure: true`, `forceReinitIfPreviouslyFailed: true`.
 
 ### 5.4 Keys and their lifecycle
 ```
 password ──PBKDF2-SHA256 (600k, existing)──> hex ──age scrypt──> unwraps vault_key.age ──> age secret key
                                                                      (main-thread memory only, as today)
 age secret key ──HKDF-SHA256(salt = meta.salt, info = "silent-memoirs/emotionbook-db/v1/<pid>")──> dbKey (32 bytes)
-dbKey ──postMessage (transferred; main-thread copy detached)──> worker ──PRAGMA hexkey──> SQLite3MC page encryption
+dbKey ──postMessage (transferred; main-thread copy detached)──> worker ──PRAGMA key = 'raw:<64 hex>'──> SQLite3MC page encryption
 vault public key ──age X25519──> emotionbook/YYYY-MM.age on Drive (same primitive as today)
 ```
 
@@ -621,7 +624,7 @@ interface EmotionBookSyncStatus {
 |---|---|---|---|
 | `UNSUPPORTED` | No OPFS or sync access handles; private window | Unsupported notice; Drive mode | — |
 | `LOCKED_BY_OTHER_TAB` | Another tab owns the store | Other-tab notice | "Use it here" |
-| `VFS_INIT_FAILED` | Pool start-up failed (data kept, thanks to `reserveOnInitFailure`) | Error notice | Retry once (`forceReinitIfPreviouslyFailed`), then offer a reload |
+| `VFS_INIT_FAILED` | Pool start-up failed (data kept, thanks to `preserveOnInitFailure`) | Error notice | Retry once (`forceReinitIfPreviouslyFailed`), then offer a reload |
 | `CIPHER_MISSING` | `sqlite3mc_vfs_create` failed or cipher pragmas rejected (a build problem) | Error notice | A bug: check the vendored files |
 | `WRONG_KEY` | `SQLITE_NOTADB` after keying (for example the store belongs to another vault) | "Can't be opened with this vault" | Remove from this device |
 | `QUOTA` | `QuotaExceededError` | Error notice with storage usage | Free space; sync, then remove the store |
@@ -724,7 +727,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 
 | WP | Title | Depends on | Estimate | Status |
 |---|---|---|---|---|
-| WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | Not started |
+| WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | In progress (desktop done; mobile/Pages open) |
 | WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Not started |
 | WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Not started |
 | WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Not started |
@@ -745,13 +748,13 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 #### WP0 — Spike: SQLite3MC on `opfs-sahpool` (go/no-go)
 **Goal:** prove the exact stack on our hosting and target browsers before writing product code. Use a throwaway branch.  
 **Steps**
-1. Download `sqlite3mc-2.7.1-sqlite-3.54.1-wasm.zip` from the [v2.7.1 release](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.7.1). Verify its SHA-256 is `be082d14…3afac` (§3.6). Copy `jswasm/sqlite3.mjs` and `jswasm/sqlite3.wasm` to `app/public/vendor/sqlite3mc/2.7.1/`.
+1. Download `sqlite3mc-2.7.1-sqlite-3.54.1-wasm.zip` from the [v2.7.1 release](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.7.1) (and `v2.8.0` baseline + `simd128` builds for comparison). Verify SHA-256 against `SHA256SUMS` (§3.6). Copy `jswasm/sqlite3.mjs` and `jswasm/sqlite3.wasm` to `app/public/vendor/sqlite3mc/<version>/`.
 2. Write a minimal module worker that:
-   1. `import()`s the module from `${import.meta.env.BASE_URL}vendor/sqlite3mc/2.7.1/sqlite3.mjs`, then calls `sqlite3InitModule()`.
-   2. Installs the pool: `installOpfsSAHPoolVfs({ name: 'sm-eb-spike', directory: '/sm/spike/eb', initialCapacity: 6, reserveOnInitFailure: true, forceReinitIfPreviouslyFailed: true })`.
+   1. `import()`s the module from `${import.meta.env.BASE_URL}vendor/sqlite3mc/<version>/sqlite3.mjs`, then calls `sqlite3InitModule()`.
+   2. Installs the pool: `installOpfsSAHPoolVfs({ name: 'sm-eb-spike', directory: '/sm/spike/eb', initialCapacity: 6, preserveOnInitFailure: true, forceReinitIfPreviouslyFailed: true })`.
    3. Wraps it: `capi.sqlite3mc_vfs_create('sm-eb-spike', 0)` should return `0`.
    4. Opens `new sqlite3.oo1.DB({ filename: '/spike.db', vfs: 'multipleciphers-sm-eb-spike', flags: 'c' })`.
-   5. Keys it: `PRAGMA cipher='chacha20'`, then `PRAGMA hexkey='<64 hex>'`, then `SELECT count(*) FROM sqlite_master`.
+   5. Keys it: `PRAGMA cipher='chacha20'`, then `PRAGMA hexkey='<64 hex>'` (and compare against `PRAGMA key='raw:<64 hex>'`), then `SELECT count(*) FROM sqlite_master`.
    6. Creates the §5.6 tables and inserts 5,000 realistic rows in one transaction.
 3. **Reopen:** reload the page, reopen, and check the count. A wrong key must fail with `SQLITE_NOTADB`. Test `PRAGMA key='raw:<hex>'` as an alternative.
 4. **Measure** on each device:
@@ -762,12 +765,53 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 5. **Check for leaks:** `poolUtil.exportFile('/spike.db')`, then search for known test strings. None may appear.
 6. **Two tabs:** in a second tab, start-up must fail **without wiping data**, and the Web Lock check must work.
 7. **Hosting:** deploy to a GitHub Pages preview (fork or a temporary branch). Check the MIME types for `.mjs`/`.wasm` and that `BASE_URL` paths (`/silent-memoirs/`) resolve.
-8. **Browsers:** Chrome, Edge, Firefox, Safari (macOS), iOS Safari (tab and Home Screen), Android Chrome (tab and installed). Also private windows, where failure is expected in Firefox and Safari.
+8. **Browsers (updated scope, 2026-12-23):** Chrome and Firefox on Windows, Android (tab and installed PWA) and macOS. iOS, Safari and incognito/private windows are out of scope.
 
 **Done when**
-- [ ] A "Spike results" table (device × metric × pass/fail) is added at the end of this package.
-- [ ] A go/no-go decision is recorded here. No-go plan B: official `@sqlite.org/sqlite-wasm` with per-record AES-GCM. That gives up SQL over encrypted fields, so D-02/D-03 must be revisited with the owner.
-- [ ] The cipher, key form (`hexkey` vs `raw:`) and pinned version (2.7.1 vs 2.8.0) are confirmed or changed here.
+- [x] A "Spike results" table (device × metric × pass/fail) is added at the end of this package (desktop Windows recorded; Android/macOS/Pages preview rows remain open).
+- [ ] A go/no-go decision is recorded here (**current status: Conditional GO** on desktop Windows; hold final sign-off until Android Chrome/Firefox, macOS Chrome/Firefox and a live GitHub Pages preview are checked). No-go plan B: official `@sqlite.org/sqlite-wasm` with per-record AES-GCM. That gives up SQL over encrypted fields, so D-02/D-03 must be revisited with the owner.
+- [x] The cipher (`chacha20`), key form (`PRAGMA key = 'raw:<64 hex>'`) and pinned version (`v2.8.0-wasm-simd128`) are confirmed and applied throughout this document.
+
+**Spike results (2026-12-23 — desktop Windows only; WP0 not yet fully closed)**
+- **Updated target scope (owner, 2026-12-23):** Chrome and Firefox on Windows, Android, and macOS only. iOS (any browser), Safari, and incognito/private windows on any platform are **out of scope**.
+- **Environment:** `Windows_NT 10.0.26300 x64`, Node `v24.18.0`, local server mimicking GitHub Pages (`base: '/silent-memoirs/'`, `.mjs` → `text/javascript`, `.wasm` → `application/wasm`, **no COOP/COEP headers** → `crossOriginIsolated: false`, `SharedArrayBuffer: false`). Workload: §5.6 schema (`journal_mode = delete`, `STRICT`, `FOREIGN KEY ... ON DELETE CASCADE`), 5,000 bulk rows + 475 single `putRecord` transactions (5,475 total, 10,950 `record_emotion` rows, real emotion IDs, English + Bengali/Devanagari UTF-8).
+- **Verified release artifacts (all SHA-256 hashes match each release's `SHA256SUMS`):**
+
+| Variant | Zip SHA-256 | `sqlite3.mjs` (445,706 B / 95,269 B gz) | `sqlite3.wasm` | Total gzipped |
+|---|---|---|---|---|
+| `v2.7.1-wasm` | `be082d143a7865d22a1bfa2a66c5fe1d04eff41b8a78a370e942ea6fc0f3afac` | `4eef14ec482818b6261e9df2641cddc8b3e63936df7e59e1fa607e2fe24a7381` | 1,078,177 B / 484,200 B gz (`5087143d75e160f19b2178c042d152575bed8befe04a0a8b80e576cd6168505d`) | **~579 KB** |
+| `v2.8.0-wasm` | `d032813fc21743846c5a53715f9288593de4986999ba67b259c7b653d033586d` | `4eef14ec482818b6261e9df2641cddc8b3e63936df7e59e1fa607e2fe24a7381` | 1,105,936 B / 495,426 B gz (`76e5086135671a926d960602cab60f2bd36bf4f55335c3a02b3a21c14ddc4701`) | **~591 KB** |
+| `v2.8.0-wasm-simd128` | `8a117eed799120ca96e28ae6c5a906d9d12a08261affddbea48513b13e8d0754` | `4eef14ec482818b6261e9df2641cddc8b3e63936df7e59e1fa607e2fe24a7381` | 1,085,405 B / 487,177 B gz (`b7c074ce8d2f2ae756793defa3efd3887c961d95f997c8e68d2bcfb3506efd32`) | **~582 KB** |
+
+- **Desktop browser × metric matrix** (all tested rows reported `hasWasmSimd: true`, analytics query 12–14.5 ms, non-Latin round-trip intact, wrong key + 1-byte page-2 tamper rejected with `SQLITE_NOTADB` code 26, zero plaintext hits on exported 9.35 MB DB and UTF-8/UTF-16LE scan):
+
+| Browser / variant | Cold init | Warm reopen (`hexkey`*) | Single insert p50 / p95 (≤ 50 ms) | Load 5,475 + `JSON.parse` | `hexkey` / `raw:` p50 | Wrong key & tamper | Leak scan (export / `.opaque/*`) | Reload persists | 2-tab + takeover | `persist()` | Result |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Chrome 159 / `2.7.1` | 139 ms | 146 ms | 7.2 / 8.8 ms | 29.7 ms (21.1 + 8.4) | 33.6 / 0.4 ms | Pass (26) | 0 hits / — | Pass (5,475) | — | `false` | Pass |
+| Chrome 159 / `2.8.0` | 121 ms | 149 ms | 7.2 / 9.1 ms | 32.4 ms (23.5 + 8.7) | 31.5 / 0.4 ms | Pass (26) | 0 hits / — | Pass (5,475) | — | `false` | Pass |
+| Chrome 159 / `2.8.0-simd128` | 124 ms | 144 ms | 7.1 / 8.1 ms | 29.3 ms (20.8 + 8.4) | 30.5 / 0.4 ms | Pass (26) | 0 hits / 0 hits (6 files, 1.02 MB) | Pass (5,475) | Pass | `false` | Pass |
+| Edge 159 / `2.7.1` | 148 ms | 171 ms | 7.2 / 41.1 ms | 33.3 ms (24.5 + 8.6) | 32.4 / 0.6 ms | Pass (26) | 0 hits / — | Pass (5,475) | — | `false` | Pass |
+| Edge 159 / `2.8.0` | 130 ms | 152 ms | 7.2 / 40.6 ms | 32.3 ms (24.0 + 8.1) | 31.9 / 0.5 ms | Pass (26) | 0 hits / — | Pass (5,475) | — | `false` | Pass |
+| Edge 159 / `2.8.0-simd128` | 128 ms | 171 ms | 6.8 / 39.3 ms | 32.4 ms (23.7 + 8.4) | 31.1 / 0.4 ms | Pass (26) | 0 hits / — | Pass (5,475) | Pass | `false` | Pass |
+| Firefox 149 / `2.7.1` | 447 ms | 232 ms | 27 / 67 ms | 48 ms (24 + 24) | 38 / 1 ms | Pass (26) | 0 hits / — | — | — | `true` | Pass (p95 > 50 ms on 2.7.1) |
+| Firefox 149 / `2.8.0` | 220 ms | 176 ms | 18 / 24 ms | 40 ms (22 + 18) | 41 / 1 ms | Pass (26) | 0 hits / — | — | — | `true` | Pass |
+| Firefox 149 / `2.8.0-simd128` | 221 ms | 174 ms | 14 / 18 ms | 43 ms (22 + 20) | 37 / 1 ms | Pass (26) | 0 hits / 0 hits (6 files, 1.02 MB) | Pass (510, restart) | Pass | `true` | Pass |
+
+  \*Warm reopen timings above used `PRAGMA hexkey` (~30–49 ms KDF overhead). With `PRAGMA key = 'raw:<64 hex>'`, keying drops to ~0.4–1 ms.
+
+- **Key technical findings (applied to §3.6, D-05, D-18, §5, WP1, WP5, WP10, §8 and §11):**
+  1. **Critical typo corrected — `reserveOnInitFailure` → `preserveOnInitFailure`:** All 10 original references in FEAT-0018 used `reserveOnInitFailure`, which does **not** exist in `sqlite3.mjs` (it only matched as a substring of `preserveOnInitFailure`). The real option is `preserveOnInitFailure` (default `false`); leaving the typo causes `installOpfsSAHPoolVfs` to call `thePool.removeVfs()` (`removeEntry('.opaque', { recursive: true })`) on non-lock init failures, wiping the store. (On handle-lock contention specifically, `removeEntry` fails silently because another tab holds open handles.)
+  2. **`PRAGMA hexkey` vs `PRAGMA key = 'raw:<64 hex>'`:** `hexkey` runs SQLite3MC's 64,007-iteration KDF (30.5–41 ms p50 on desktop). `PRAGMA key = 'raw:<64 hex>'` skips the redundant KDF (0.4–1.0 ms p50; HKDF-SHA256 derivation itself measured 0.0–0.1 ms median) and is equivalent in format to `x'<64 hex>'`. Short raw keys (`raw:a1b2c3d4`) fail with `SQLITE_ERROR`. **`hexkey` and `raw:` files are not interchangeable**, so `raw:<64 hex>` is locked in before WP5.
+  3. **`v2.7.1` vs `v2.8.0-wasm-simd128`:** `v2.8.0` fixes `GHSA-r3rv-3mw2-rv5c` (static libsodium symbol collision), verifies the key before hot-journal replay, verifies ChaCha20 page-1 salt, fixes a cipher-config use-after-free, and hard-fails malformed `hexkey` (`"Malformed hex string. The database connection can no longer be used."` vs `v2.7.1`'s `"Malformed hex string"`). A DB created in `v2.7.1` (`raw:` key) opened cleanly in `v2.8.0-simd128` (55/55 rows on both Chrome and Firefox). `v2.8.0-wasm-simd128` is slightly smaller than baseline `v2.8.0-wasm` (~582 vs ~591 KB gz) and faster on Firefox (bulk insert 473 vs 627 ms; single p95 18 vs 24 ms); Wasm SIMD128 is supported in every browser in the target matrix (Chrome/Edge 91+, Firefox 89+).
+  4. **Node 24 compatibility (WP10):** Default `mod.default()` fails under Node 24 (`undici` rejects `fetch('file:///...')`), **but** passing an `instantiateWasm` hook backed by `fs.readFileSync('sqlite3.wasm')` works across all three builds for both unencrypted `:memory:` and encrypted `multipleciphers-unix` (MEMFS, `SQLITE_NOTADB` code 26). `@sqlite.org/sqlite-wasm` is not needed as an extra devDependency.
+  5. **`worker.terminate()` handling (WP5):** Calling `worker.terminate()` emits neither `onmessage` nor `onerror`; `dbClient.ts` must reject all pending RPC promises immediately on terminate (caused an indefinite hang during spike takeover testing until fixed).
+  6. **Vite 8 build check:** Using Vite `8.0.7` in isolation, `import(/* @vite-ignore */ `${import.meta.env.BASE_URL}vendor/sqlite3mc/.../sqlite3.mjs`)` compiled cleanly to `/silent-memoirs/vendor/sqlite3mc/.../sqlite3.mjs` and copied `dist/vendor/sqlite3mc/...` intact. `app/dist/sw.js` does not precache `.mjs`/`.wasm` and `injectRegister` is `null`.
+  7. **Observation notes:** Edge single-row insert p95 was `39.3–41.1 ms` (p50 ~7 ms; still ≤ 50 ms). `persist()` returned `false` on Chrome/Edge localhost and `true` on Firefox's normal profile. Two-worker raw contention without Web Locks failed with `NoModificationAllowedError` and preserved 100/100 rows after clean close in both Chrome and Firefox.
+  8. **Informational private-window results (out of target scope):** Chrome `--incognito` and Edge `--inprivate` allowed OPFS (`persist: false`, ephemeral); Firefox `-private-window` failed with `SecurityError: Security error when calling GetDirectory`.
+- **Not yet verified (cannot run on Windows host / without publishing a preview):**
+  - Android Chrome (tab & installed PWA) and Android Firefox. *(Theoretical assessment: high confidence on Chrome Android 109+ and Firefox Android 111+; main real-device risks to watch are stale `NoModificationAllowedError` locks on rapid reload / background kill and flash `fsync()` write latency — mitigated in WP5.)*
+  - macOS Chrome and macOS Firefox.
+  - Live GitHub Pages preview headers for `.mjs` and `.wasm` (current live site only serves JS as `application/javascript; charset=utf-8` because `rage-wasm` is inlined).
 
 #### WP1 — Vendored SQLite3MC files and build pipeline
 **Goal:** reproducible, verified, git-ignored WASM files in every dev build and CI build. It must work on Windows and Linux.  
@@ -775,11 +819,11 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 **Steps**
 1. Add devDependency `fflate` (pure-JS unzip; Windows has no `unzip`).
 2. Write `fetch-sqlite3mc.mjs` in Node with no shell dependencies. It must:
-   1. Use the constants `VERSION = '2.7.1'`, `SQLITE = '3.54.1'`, `ZIP_SHA256 = 'be082d143a7865d22a1bfa2a66c5fe1d04eff41b8a78a370e942ea6fc0f3afac'` and `FILES = { 'sqlite3.mjs': '<sha256>', 'sqlite3.wasm': '<sha256>' }`. Record the per-file hashes in WP0.
+   1. Use the constants `VERSION = '2.8.0'`, `SQLITE = '3.54.1'`, `ZIP_NAME = 'sqlite3mc-2.8.0-sqlite-3.54.1-wasm-simd128.zip'`, `ZIP_SHA256 = '8a117eed799120ca96e28ae6c5a906d9d12a08261affddbea48513b13e8d0754'` and `FILES = { 'sqlite3.mjs': '4eef14ec482818b6261e9df2641cddc8b3e63936df7e59e1fa607e2fe24a7381', 'sqlite3.wasm': 'b7c074ce8d2f2ae756793defa3efd3887c961d95f997c8e68d2bcfb3506efd32' }`.
    2. Skip work if `public/vendor/sqlite3mc/<VERSION>/` already holds both files with matching hashes.
-   3. Download `https://github.com/utelle/SQLite3MultipleCiphers/releases/download/v<VERSION>/sqlite3mc-<VERSION>-sqlite-<SQLITE>-wasm.zip` and `sqlite3mc-<VERSION>-SHA256SUMS`.
+   3. Download `https://github.com/utelle/SQLite3MultipleCiphers/releases/download/v<VERSION>/<ZIP_NAME>` and `sqlite3mc-<VERSION>-SHA256SUMS`.
    4. Check the zip hash against `ZIP_SHA256` **and** against its line in `SHA256SUMS`.
-   5. Extract only `sqlite3mc-wasm-3540100/jswasm/sqlite3.mjs` and `…/sqlite3.wasm`, verify their hashes, and write them.
+   5. Extract only `sqlite3mc-wasm-3540100-simd128/jswasm/sqlite3.mjs` and `…/sqlite3.wasm` (note the `-simd128` directory prefix!), verify their hashes, and write them.
    6. Stop with a clear error on any mismatch.
 3. Add to `package.json`:
    - `"vendor:sqlite3mc": "node scripts/fetch-sqlite3mc.mjs"`
@@ -788,11 +832,11 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 
    The deploy workflow's `npm run build` then fetches the files automatically.
 4. Add `public/vendor/` to `app/.gitignore`.
-5. `engine-pin.ts`: `export const SQLITE3MC_VERSION = '2.7.1';` and `export const SQLITE3MC_BASE = \`${import.meta.env.BASE_URL}vendor/sqlite3mc/${SQLITE3MC_VERSION}/\`;`. A unit test (WP10) checks it matches the script's `VERSION`.
-6. **Upgrading later:** change the constants, run the script, re-run WP0 steps 2–5 on Chrome and iOS, update §3.6. Optionally verify `SHA256SUMS` with the release's `.sig`/`.pem` using cosign.
+5. `engine-pin.ts`: `export const SQLITE3MC_VERSION = '2.8.0';` and `export const SQLITE3MC_BASE = \`${import.meta.env.BASE_URL}vendor/sqlite3mc/${SQLITE3MC_VERSION}/\`;`. A unit test (WP10) checks it matches the script's `VERSION`.
+6. **Upgrading later:** change the constants, run the script, re-run WP0 steps 2–5 on Chrome and Firefox (desktop & Android), update §3.6. Optionally verify `SHA256SUMS` with the release's `.sig`/`.pem` using cosign.
 
 **Done when**
-- [ ] On a clean checkout, `npm run build` produces `dist/vendor/sqlite3mc/2.7.1/sqlite3.{mjs,wasm}`.
+- [ ] On a clean checkout, `npm run build` produces `dist/vendor/sqlite3mc/2.8.0/sqlite3.{mjs,wasm}`.
 - [ ] A tampered zip or file fails the build.
 - [ ] Works on Windows (PowerShell) and Linux (CI).
 - [ ] The vendored files are not tracked by git.
@@ -970,14 +1014,14 @@ export type DbResponseMessage =
 1. **`start`:**
    1. Check that `navigator.storage.getDirectory` exists and `'createSyncAccessHandle' in FileSystemFileHandle.prototype`; otherwise `UNSUPPORTED`.
    2. Take the Web Lock `sm-eb-db-<pid>` with `ifAvailable: true`, and hold it through a promise that never resolves until `close`; otherwise `LOCKED_BY_OTHER_TAB`.
-   3. `import()` `${SQLITE3MC_BASE}sqlite3.mjs`, then `await sqlite3InitModule()`.
-   4. `installOpfsSAHPoolVfs({ name: 'sm-eb-<pid>', directory: '/sm/<pid>/eb', initialCapacity: 6, reserveOnInitFailure: true, forceReinitIfPreviouslyFailed: true })`. On failure: `VFS_INIT_FAILED`.
+   3. `import(/* @vite-ignore */ \`${SQLITE3MC_BASE}sqlite3.mjs\`)`, then `await sqlite3InitModule()` (verified under Vite 8 in WP0).
+   4. `installOpfsSAHPoolVfs({ name: 'sm-eb-<pid>', directory: '/sm/<pid>/eb', initialCapacity: 6, preserveOnInitFailure: true, forceReinitIfPreviouslyFailed: true })`. On transient `NoModificationAllowedError` (Android Chrome stale file lock after rapid reload / background kill), retry 2–3 times with short backoff (e.g. 200–500 ms) before returning `VFS_INIT_FAILED`.
    5. `capi.sqlite3mc_vfs_create('sm-eb-<pid>', 0)` must return `0`; otherwise `CIPHER_MISSING`.
    6. Read or create `/sm/<pid>/meta.json` through a sync access handle (write, then `flush()`, then `close()`). A new store gets a random 32-byte salt from `crypto.getRandomValues`.
    7. Return `{ salt, created }`.
 2. **`open`:**
    1. `new sqlite3.oo1.DB({ filename: '/emotionbook.db', vfs: 'multipleciphers-sm-eb-<pid>', flags: 'c' })`.
-   2. `PRAGMA cipher='chacha20'`, then `PRAGMA hexkey='<hex>'` (or `raw:` per WP0), then **zero the key bytes**.
+   2. `PRAGMA cipher='chacha20'`, then **`PRAGMA key='raw:<64 hex>'`** (settled in WP0 — skips redundant KDF), then **zero the key bytes**.
    3. `SELECT count(*) FROM sqlite_master`. On `SQLITE_NOTADB`: close and return `WRONG_KEY`.
    4. `PRAGMA foreign_keys=ON`, then `schema.migrate(db)`.
 3. **Other requests** call `dbOps.*` inside `BEGIN IMMEDIATE … COMMIT` (reads use plain transactions).
@@ -1010,10 +1054,10 @@ export async function deriveDbKey(ageSecretKey: string, salt: Uint8Array, pid: s
   - `start(pid, accountHash)`
   - `open(key)`: transfers `key.buffer`
   - `call(req)`: typed result per `kind`
-  - `shutdown(reason)`: sends `close` with a 500 ms timeout, then `worker.terminate()`
+  - `shutdown(reason)`: sends `close` with a 500 ms timeout, then calls `worker.terminate()`, **immediately rejects all pending RPC promises, and marks the client terminated** (`terminate()` fires neither `onmessage` nor `onerror` — WP0 finding).
   - `requestTakeover()`: `BroadcastChannel('sm-eb-<pid>')`, then retries `start` with a 3 s `AbortSignal`
   - `onMovedAway(cb)`
-- **Event listeners:** `VAULT_LOCKED_EVENT` and `APP_LOGOUT_EVENT` both call `shutdown`.
+- **Event listeners:** `VAULT_LOCKED_EVENT`, `APP_LOGOUT_EVENT`, and `pagehide` (best-effort flush/close to avoid stale Android Chrome OPFS locks) call `shutdown`.
 
 **`presence.ts`** (main thread, async OPFS, read-only plus delete):
 - `hasLocalStore(pid)`
@@ -1189,9 +1233,9 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
    - **Store ID:** `devicePartition`
    - **Version pin:** `engine-pin` matches the fetch script
    - **Drive repository:** against an **in-memory fake gateway** (a `Map` of name → bytes with md5 and ids)
-3. **SQL tests:** run `dbOps.ts` against an **in-memory** SQLite.
-   - Preferred: devDependency `@sqlite.org/sqlite-wasm` at the matching 3.54.x version, which supports in-memory databases in Node. Encryption isn't needed to test SQL logic.
-   - If that turns out fragile, move these tests into the Playwright harness.
+3. **SQL tests:** run `dbOps.ts` against the **vendored `sqlite3mc` `sqlite3.mjs`** in Node 24 (verified in WP0 — no `@sqlite.org/sqlite-wasm` devDependency needed).
+   - Default `mod.default()` fails in Node 24 (`undici` rejects `fetch('file:///...')`), so load via a 5-line `instantiateWasm(imports, onSuccess)` hook backed by `fs.readFileSync('sqlite3.wasm')`.
+   - Use `:memory:` for fast SQL logic tests, and `multipleciphers-unix` (Emscripten MEMFS via `capi.sqlite3mc_vfs_create('unix', 0)`) when testing ChaCha20 encryption / `SQLITE_NOTADB` (26) / `PRAGMA key = 'raw:<64 hex>'` in Node.
 4. **Browser harness** (`e2e/harness`): a page (Vite dev server, outside the app's routes) that exposes `window.__eb` with:
    - `start/open/put/load/close`
    - `syncWith(fakeGateway)`
@@ -1199,7 +1243,7 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
    - `postMessageLog` (for the "no age secret in messages" check)
 
    It uses a fixed test age identity generated with `keygen()` and a fake gateway. **No Google login or Drive network access.**
-5. **Playwright specs** (projects `chromium`, `firefox`, `webkit`):
+5. **Playwright specs** (projects `chromium`, `firefox`; `webkit` is out of scope per owner, 2026-12-23):
    - Persistence across reloads
    - Wrong key
    - Encrypted at rest: no test strings in the exported pool file
@@ -1231,12 +1275,12 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 - **Data core:** codec v1/v2, merge decisions, month keys (including DST and time-zone edge cases), record preparation and normalization.
 - **Status:** reminder levels.
 - **Drive:** the Drive storage client with mocked `fetch`; the Drive repository against a fake gateway.
-- **SQL:** `dbOps` against in-memory SQLite (§7.4 WP10 step 3).
+- **SQL:** `dbOps` against vendored `sqlite3mc` in Node via `instantiateWasm` (§7.4 WP10 step 3).
 
 ### 8.2 Browser tests (Playwright harness)
 - **Worker and storage:** worker lifecycle, OPFS persistence, encryption at rest, wrong key, tab ownership and takeover.
 - **Sync:** first download, the sync algorithm against a fake gateway (call counts, ordering, interrupted moves, writes during a sync), removal.
-- **Browsers:** Chromium, Firefox and WebKit projects.
+- **Browsers:** Chromium and Firefox projects (Safari/WebKit out of scope).
 
 ### 8.3 Manual end-to-end (real Google account, test vault)
 1. On a vault with legacy files only: set up the device, check counts, create, update across months, delete, then sync. Check Drive: monthly files are present, and legacy files are in trash after verification.
@@ -1248,16 +1292,19 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 
 ### 8.4 Device matrix (record results here before release)
 
+Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and macOS only** (iOS, Safari, and incognito/private windows are out of scope). Windows desktop rows below reflect the WP0 spike (`v2.8.0-wasm-simd128`, 5,475 rows, `hexkey` open timings; `raw:` saves ~30–49 ms on open).
+
 | Browser / mode | Setup | Persist granted | Save p95 | Open (cold) | Reload persists | Lock/unlock | 2 tabs | Private window |
 |---|---|---|---|---|---|---|---|---|
-| Chrome desktop | | | | | | | | expect: works, ephemeral + warning |
-| Edge desktop | | | | | | | | |
-| Firefox desktop | | | | | | | | expect: unsupported |
-| Safari macOS | | | | | | | | expect: unsupported |
-| iOS Safari tab | | | | | | | | |
-| iOS Home Screen app | | | | | | | | n/a |
-| Android Chrome tab | | | | | | | | |
+| Chrome desktop (Windows, 159) | Pass (spike) | `false` (localhost) | 8.1 ms (p50 7.1) | 124 ms | Pass (5,475) | pending WP5 | Pass | out of scope (works, ephemeral) |
+| Edge desktop (Windows, 159) | Pass (spike) | `false` (localhost) | 39.3 ms (p50 6.8) | 128 ms | Pass (5,475) | pending WP5 | Pass | out of scope (works, ephemeral) |
+| Firefox desktop (Windows, 149) | Pass (spike) | `true` | 18 ms (p50 14) | 221 ms | Pass (510, restart) | pending WP5 | Pass | out of scope (`SecurityError`) |
+| Chrome desktop (macOS) | | | | | | | | out of scope |
+| Firefox desktop (macOS) | | | | | | | | out of scope |
+| Android Chrome tab | | | | | | | | out of scope |
 | Android installed PWA | | | | | | | | n/a |
+| Android Firefox | | | | | | | | out of scope |
+| Safari macOS / iOS | out of scope | — | — | — | — | — | — | out of scope |
 
 ---
 
@@ -1266,10 +1313,9 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
    - **If set to `false`:** the setup card and Settings "Enable" are hidden.
    - **Devices already set up keep working** and can still sync and remove, so unsynced data is never stranded.
 2. **Pilot order:**
-   1. Owner's desktop Chrome.
-   2. iOS Home Screen app.
-   3. Android installed PWA.
-   4. Then other browsers.
+   1. Owner's desktop Chrome (Windows / macOS).
+   2. Android installed PWA (Chrome) & Android Firefox.
+   3. Desktop Firefox (Windows / macOS).
 3. **WP4 can ship first** on its own: the data-loss fix, monthly files and fewer Drive calls in Drive mode.
 4. **Migration:** legacy `YYYY.age` files are converted by the first sync on a set-up device, verified, then trashed. Drive keeps trashed files for 30 days.
 5. **Rolling back the app** to a version without FEAT-0018: older versions read only `YYYY.age`.
@@ -1332,8 +1378,8 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 
 ### 11.1 Dependencies
 - **Feature baseline:** FEAT-0014 (EmotionBook module).
-- **New runtime asset:** SQLite3 Multiple Ciphers WASM v2.7.1, vendored and verified (WP1).
-- **New devDependencies:** `fflate`, `vitest`, `@playwright/test`, and optionally `@sqlite.org/sqlite-wasm` (types and Node SQL tests).
+- **New runtime asset:** SQLite3 Multiple Ciphers WASM `v2.8.0-wasm-simd128`, vendored and verified (WP1).
+- **New devDependencies:** `fflate`, `vitest`, `@playwright/test`. (`@sqlite.org/sqlite-wasm` is not needed — WP0 verified the vendored `sqlite3.mjs` runs in Node 24 via `instantiateWasm`.)
 - **No new runtime npm dependencies.**
 - **Browser APIs:** OPFS, `FileSystemSyncAccessHandle` (dedicated worker), Web Locks, BroadcastChannel, WebCrypto HKDF, `navigator.storage.persist/estimate`.
 
@@ -1341,23 +1387,23 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| iOS Safari quirks with `opfs-sahpool` under the cipher wrapper (unverified on real devices, even in the reference project) | Medium | High | WP0 tests on real iOS (tab and Home Screen) before any product code; plan B in WP0. |
-| Unsynced data lost to browser eviction or clearing (Safari's 7-day rule, "Clear browsing data", private windows) | Medium | High | Reminders by default (D-10); "Sync and log out" as the default; Home Screen recommendation on iOS; `persist()`; data-cleared notice so the loss is visible. |
-| Pool start-up failure wipes data | Low (with mitigation) | High | `reserveOnInitFailure: true` (D-18); retry with `forceReinitIfPreviouslyFailed`. |
+| Android Chrome stale OPFS file locks (`NoModificationAllowedError`) on rapid reload / background kill | Medium | Medium | Flush/close on `pagehide`; retry `installOpfsSAHPoolVfs` 2–3× with short backoff (WP5); `preserveOnInitFailure: true` prevents wipes. |
+| Unsynced data lost to browser eviction or clearing ("Clear browsing data", low-disk eviction) | Medium | High | Reminders by default (D-10); "Sync and log out" as the default; `persist()` (install PWA on Android); data-cleared notice so the loss is visible. |
+| Pool start-up failure wipes data | Low (with mitigation) | High | `preserveOnInitFailure: true` (D-18; fixed from typo `reserveOnInitFailure`); retry with `forceReinitIfPreviouslyFailed`. |
 | Supply chain: tampered WASM | Low | High | Pinned version, SHA-256 checked against the release's `SHA256SUMS`, files verified after extraction, git-ignored, optional cosign signature check. |
 | The rare case of edits on two devices at once (assumption A1 broken) | Low | Medium | Newer-wins per record and deletion markers; the losing edit is overwritten, which is acceptable for the pilot. |
 | Old app versions don't see monthly files after migration | Low | Medium | Legacy files go to Drive trash (30-day recovery); rollback procedure in §9 (5). |
 | Time-zone or DST edge cases move records between months | Low | Low | `month_key` fixed at write (D-22); unit tests. |
 | The WASM download slows down EmotionBook's first open | Medium | Low | Loaded only for EmotionBook or a sync; browser HTTP cache; versioned path. |
-| GitHub Pages serves `.mjs`/`.wasm` with the wrong MIME type | Low | Medium | Checked in WP0 step 7. |
-| Database open cost from `hexkey` key derivation on slow phones | Medium | Low | Measure in WP0; use `raw:` keying if it's supported and needed. |
+| GitHub Pages serves `.mjs`/`.wasm` with the wrong MIME type | Low | Medium | Check on a live GitHub Pages preview branch before closing WP0. |
+| Database open cost from `hexkey` key derivation on slow phones | Resolved | — | Switched to `PRAGMA key = 'raw:<64 hex>'` in WP0 (0.4–1.0 ms vs 30.5–41 ms desktop; zero KDF overhead). |
 
 ### 11.3 Open items to settle in WP0
-- Pin v2.7.1 or v2.8.0.
-- `PRAGMA hexkey` vs `PRAGMA key='raw:…'` for ChaCha20, and the key-derivation cost at open.
-- Real-device behaviour on iOS and Android (tab and installed).
-- Whether the vendored `sqlite3.mjs` runs in Node for the SQL unit tests, or the official npm build is used for that.
-- GitHub Pages MIME types and `BASE_URL` resolution for the vendored files.
+- ~~Pin v2.7.1 or v2.8.0.~~ **Settled:** `v2.8.0-wasm-simd128` (D-05, §3.6).
+- ~~`PRAGMA hexkey` vs `PRAGMA key='raw:…'` for ChaCha20, and the key-derivation cost at open.~~ **Settled:** `PRAGMA key = 'raw:<64 hex>'` (0.4–1.0 ms vs 30.5–41 ms desktop; §3.6).
+- ~~Whether the vendored `sqlite3.mjs` runs in Node for the SQL unit tests, or the official npm build is used for that.~~ **Settled:** vendored `sqlite3.mjs` runs in Node 24 via a 5-line `instantiateWasm` hook (WP10).
+- **Still open:** real-device behaviour on Android (Chrome tab/PWA, Firefox) and macOS (Chrome, Firefox). *(iOS and Safari are out of scope.)*
+- **Still open:** GitHub Pages live preview MIME types for `.mjs`/`.wasm` and `BASE_URL` resolution. *(Vite 8 build verified locally.)*
 
 ### 11.4 Future work (not in this pilot)
 - **EmotionBook yearly stats and analytics** (separate spec): SQL over `record` and `record_emotion`.
@@ -1388,7 +1434,7 @@ export async function syncEmotionBookNow(args: { storage: GoogleDriveStorage; id
   - [SQL pragmas](https://utelle.github.io/SQLite3MultipleCiphers/docs/configuration/config_sql_pragmas/)
   - [C API](https://utelle.github.io/SQLite3MultipleCiphers/docs/configuration/config_capi/)
   - [Installation and WASM](https://utelle.github.io/SQLite3MultipleCiphers/docs/installation/install_overview/)
-  - [Release v2.7.1](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.7.1)
+  - [Release v2.8.0](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.8.0) (pinned), [Release v2.7.1](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.7.1) (evaluated in WP0)
   - [Reference implementation (third-party design doc, 2026-10)](https://github.com/mmornati/ai-nutrition-coach/blob/main/docs/adr/0005-web-encrypted-store.md)
 - **Alternatives considered:**
   - [wa-sqlite VFS overview](https://github.com/rhashimoto/wa-sqlite/blob/master/src/examples/README.md)
