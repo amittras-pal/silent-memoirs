@@ -727,8 +727,8 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 
 | WP | Title | Depends on | Estimate | Status |
 |---|---|---|---|---|
-| WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | In progress (desktop done; mobile/Pages open) |
-| WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Not started |
+| WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | Done (desktop complete; live device & Pages preview deferred) |
+| WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Done (Linux CI pending first push) |
 | WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Not started |
 | WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Not started |
 | WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Not started |
@@ -769,7 +769,7 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 
 **Done when**
 - [x] A "Spike results" table (device × metric × pass/fail) is added at the end of this package (desktop Windows recorded; Android/macOS/Pages preview rows remain open).
-- [ ] A go/no-go decision is recorded here (**current status: Conditional GO** on desktop Windows; hold final sign-off until Android Chrome/Firefox, macOS Chrome/Firefox and a live GitHub Pages preview are checked). No-go plan B: official `@sqlite.org/sqlite-wasm` with per-record AES-GCM. That gives up SQL over encrypted fields, so D-02/D-03 must be revisited with the owner.
+- [x] A go/no-go decision is recorded here (**GO — 2026-12-23:** owner approved proceeding to WP1 based on desktop Windows findings; Android Chrome/Firefox, macOS Chrome/Firefox, and the live GitHub Pages preview are deferred to later before release, tracked in §8.4 and §11.3). No-go plan B: official `@sqlite.org/sqlite-wasm` with per-record AES-GCM. That gives up SQL over encrypted fields, so D-02/D-03 must be revisited with the owner.
 - [x] The cipher (`chacha20`), key form (`PRAGMA key = 'raw:<64 hex>'`) and pinned version (`v2.8.0-wasm-simd128`) are confirmed and applied throughout this document.
 
 **Spike results (2026-12-23 — desktop Windows only; WP0 not yet fully closed)**
@@ -805,7 +805,7 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
   3. **`v2.7.1` vs `v2.8.0-wasm-simd128`:** `v2.8.0` fixes `GHSA-r3rv-3mw2-rv5c` (static libsodium symbol collision), verifies the key before hot-journal replay, verifies ChaCha20 page-1 salt, fixes a cipher-config use-after-free, and hard-fails malformed `hexkey` (`"Malformed hex string. The database connection can no longer be used."` vs `v2.7.1`'s `"Malformed hex string"`). A DB created in `v2.7.1` (`raw:` key) opened cleanly in `v2.8.0-simd128` (55/55 rows on both Chrome and Firefox). `v2.8.0-wasm-simd128` is slightly smaller than baseline `v2.8.0-wasm` (~582 vs ~591 KB gz) and faster on Firefox (bulk insert 473 vs 627 ms; single p95 18 vs 24 ms); Wasm SIMD128 is supported in every browser in the target matrix (Chrome/Edge 91+, Firefox 89+).
   4. **Node 24 compatibility (WP10):** Default `mod.default()` fails under Node 24 (`undici` rejects `fetch('file:///...')`), **but** passing an `instantiateWasm` hook backed by `fs.readFileSync('sqlite3.wasm')` works across all three builds for both unencrypted `:memory:` and encrypted `multipleciphers-unix` (MEMFS, `SQLITE_NOTADB` code 26). `@sqlite.org/sqlite-wasm` is not needed as an extra devDependency.
   5. **`worker.terminate()` handling (WP5):** Calling `worker.terminate()` emits neither `onmessage` nor `onerror`; `dbClient.ts` must reject all pending RPC promises immediately on terminate (caused an indefinite hang during spike takeover testing until fixed).
-  6. **Vite 8 build check:** Using Vite `8.0.7` in isolation, `import(/* @vite-ignore */ `${import.meta.env.BASE_URL}vendor/sqlite3mc/.../sqlite3.mjs`)` compiled cleanly to `/silent-memoirs/vendor/sqlite3mc/.../sqlite3.mjs` and copied `dist/vendor/sqlite3mc/...` intact. `app/dist/sw.js` does not precache `.mjs`/`.wasm` and `injectRegister` is `null`.
+  6. **Vite 8 build check:** Using Vite `8.0.7` in isolation, `import(/* @vite-ignore */ `${import.meta.env.BASE_URL}vendor/sqlite3mc/.../sqlite3.mjs`)` compiled cleanly to `/silent-memoirs/vendor/sqlite3mc/.../sqlite3.mjs` and copied `dist/vendor/sqlite3mc/...` intact. *(Update from WP1: once `sqlite3.wasm` sits under `app/public/vendor/`, Workbox's default `globPatterns` **does** add `vendor/sqlite3mc/2.8.0/sqlite3.wasm` to `dist/sw.js`'s precache manifest, though `sqlite3.mjs` is excluded and `injectRegister` is `null`.)*
   7. **Observation notes:** Edge single-row insert p95 was `39.3–41.1 ms` (p50 ~7 ms; still ≤ 50 ms). `persist()` returned `false` on Chrome/Edge localhost and `true` on Firefox's normal profile. Two-worker raw contention without Web Locks failed with `NoModificationAllowedError` and preserved 100/100 rows after clean close in both Chrome and Firefox.
   8. **Informational private-window results (out of target scope):** Chrome `--incognito` and Edge `--inprivate` allowed OPFS (`persist: false`, ephemeral); Firefox `-private-window` failed with `SecurityError: Security error when calling GetDirectory`.
 - **Not yet verified (cannot run on Windows host / without publishing a preview):**
@@ -836,10 +836,16 @@ This is up from the 3.5–5 week evaluation estimate. The extra time covers the 
 6. **Upgrading later:** change the constants, run the script, re-run WP0 steps 2–5 on Chrome and Firefox (desktop & Android), update §3.6. Optionally verify `SHA256SUMS` with the release's `.sig`/`.pem` using cosign.
 
 **Done when**
-- [ ] On a clean checkout, `npm run build` produces `dist/vendor/sqlite3mc/2.8.0/sqlite3.{mjs,wasm}`.
-- [ ] A tampered zip or file fails the build.
-- [ ] Works on Windows (PowerShell) and Linux (CI).
-- [ ] The vendored files are not tracked by git.
+- [x] On a clean checkout, `npm run build` produces `dist/vendor/sqlite3mc/2.8.0/sqlite3.{mjs,wasm}`.
+- [x] A tampered zip or file fails the build.
+- [ ] Works on Windows (PowerShell) and Linux (CI). *(Verified on Windows PowerShell / Node 24.18.0; pure Node + `fflate`, no shell deps. Linux CI confirmation pending first CI run.)*
+- [x] The vendored files are not tracked by git.
+
+**Notes (2026-12-23)**
+- `fflate` (`^0.8.4`) was installed with `--legacy-peer-deps`, matching CI's `npm ci --legacy-peer-deps` (pre-existing `@mantine/dates@9.1.1` vs `@mantine/core@9.0.1` peer conflict).
+- `fetch-sqlite3mc.mjs` exports its constants and verification helpers (`verifyZipHashes`, `extractAndVerifyFiles`, `parseSha256Sums`, `sha256Hex`) and guards `main()` behind an entrypoint check so WP10 tests can import it without triggering downloads. Writes are staged to temp files and renamed into place; a corrupted cached file warns and is re-downloaded and re-verified.
+- **Service worker precache catch:** `dist/sw.js` lists `vendor/sqlite3mc/2.8.0/sqlite3.wasm` (not `sqlite3.mjs`) because Workbox's default `globPatterns` matches `*.wasm`. It is currently inert because `injectRegister: null`, but add `workbox.globIgnores` for `vendor/sqlite3mc/**` in `vite.config.ts` if SW registration is ever enabled.
+- `npm run lint` still exits 1 with 35 pre-existing issues (33 errors, 2 warnings) in unrelated files; `engine-pin.ts` passes ESLint cleanly.
 
 #### WP2 — Shared foundations
 **Goal:** the generic pieces EmotionBook needs, without changing journal behaviour.  
@@ -1402,8 +1408,8 @@ Target matrix updated 2026-12-23: **Chrome & Firefox on Windows, Android, and ma
 - ~~Pin v2.7.1 or v2.8.0.~~ **Settled:** `v2.8.0-wasm-simd128` (D-05, §3.6).
 - ~~`PRAGMA hexkey` vs `PRAGMA key='raw:…'` for ChaCha20, and the key-derivation cost at open.~~ **Settled:** `PRAGMA key = 'raw:<64 hex>'` (0.4–1.0 ms vs 30.5–41 ms desktop; §3.6).
 - ~~Whether the vendored `sqlite3.mjs` runs in Node for the SQL unit tests, or the official npm build is used for that.~~ **Settled:** vendored `sqlite3.mjs` runs in Node 24 via a 5-line `instantiateWasm` hook (WP10).
-- **Still open:** real-device behaviour on Android (Chrome tab/PWA, Firefox) and macOS (Chrome, Firefox). *(iOS and Safari are out of scope.)*
-- **Still open:** GitHub Pages live preview MIME types for `.mjs`/`.wasm` and `BASE_URL` resolution. *(Vite 8 build verified locally.)*
+- **Deferred (per owner, 2026-12-23):** real-device behaviour on Android (Chrome tab/PWA, Firefox) and macOS (Chrome, Firefox). *(iOS and Safari are out of scope; track results in §8.4 before release.)*
+- **Deferred (per owner, 2026-12-23):** GitHub Pages live preview MIME types for `.mjs`/`.wasm` and `BASE_URL` resolution. *(Vite 8 build verified locally.)*
 
 ### 11.4 Future work (not in this pilot)
 - **EmotionBook yearly stats and analytics** (separate spec): SQL over `record` and `record_emotion`.

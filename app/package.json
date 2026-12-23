@@ -4,7 +4,10 @@
   "version": "1.1.0",
   "type": "module",
   "scripts": {
+    "vendor:sqlite3mc": "node scripts/fetch-sqlite3mc.mjs",
+    "predev": "npm run vendor:sqlite3mc",
     "dev": "vite --force",
+    "prebuild": "npm run vendor:sqlite3mc",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"
@@ -43,6 +46,7 @@
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
+    "fflate": "^0.8.4",
     "globals": "^17.4.0",
     "postcss": "^8.5.9",
     "postcss-preset-mantine": "^1.18.0",
