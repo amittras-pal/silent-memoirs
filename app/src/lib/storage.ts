@@ -208,8 +208,9 @@ export class GoogleDriveStorage implements StorageProvider {
       };
 
       const form = new FormData();
+      const filePart: BlobPart = data instanceof Blob ? data : new Uint8Array(data);
       form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-      form.append('file', new Blob([data as any], { type: mimeType }));
+      form.append('file', new Blob([filePart], { type: mimeType }));
 
       const url = targetId
         ? `https://www.googleapis.com/upload/drive/v3/files/${targetId}?uploadType=multipart&fields=id,md5Checksum,modifiedTime`

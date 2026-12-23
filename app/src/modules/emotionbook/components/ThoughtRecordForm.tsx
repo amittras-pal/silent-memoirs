@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   Button,
   Group,
@@ -38,47 +38,60 @@ export function ThoughtRecordForm({
   editRecord,
   submitDisabled = false,
 }: Props) {
-  const taxonomy = useEmotionTaxonomy();
+  const isEditMode = !!editRecord;
+  const formKey = editRecord ? `edit-${editRecord.id}` : 'new';
 
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={isEditMode ? 'Edit Thought Record' : 'New Thought Record'}
+      fullScreen
+      styles={{ body: { overflowY: 'auto' } }}
+    >
+      {opened ? (
+        <ThoughtRecordFormBody
+          key={formKey}
+          onClose={onClose}
+          onSubmit={onSubmit}
+          editRecord={editRecord}
+          submitDisabled={submitDisabled}
+        />
+      ) : null}
+    </Modal>
+  );
+}
+
+function ThoughtRecordFormBody({
+  onClose,
+  onSubmit,
+  editRecord,
+  submitDisabled,
+}: Omit<Props, 'opened'> & { submitDisabled: boolean }) {
+  const taxonomy = useEmotionTaxonomy();
   const isEditMode = !!editRecord;
 
-  const [dateTime, setDateTime] = useState<Date>(
+  const [dateTime, setDateTime] = useState<Date>(() =>
     editRecord ? new Date(editRecord.dateTime) : new Date()
   );
   const [dateError, setDateError] = useState<string | null>(null);
-  const [situation, setSituation] = useState(editRecord?.situation ?? '');
-  const [automaticThoughts, setAutomaticThoughts] = useState(editRecord?.automaticThoughts ?? '');
+  const [situation, setSituation] = useState(() => editRecord?.situation ?? '');
+  const [automaticThoughts, setAutomaticThoughts] = useState(
+    () => editRecord?.automaticThoughts ?? ''
+  );
   const [selectMode, setSelectMode] = useState<'single' | 'multi'>('multi');
 
-  const initialSelections = useMemo(
-    () => (editRecord ? getRecordEmotionSelections(editRecord) : []),
-    [editRecord]
+  const [selections, setSelections] = useState<EmotionSelection[]>(() =>
+    editRecord ? getRecordEmotionSelections(editRecord) : []
   );
-
-  const initialIntensities = useMemo(() => {
-    if (!editRecord) return new Map<string, number>();
+  const [intensities, setIntensities] = useState<Map<string, number>>(() => {
     const map = new Map<string, number>();
+    if (!editRecord) return map;
     for (const entry of getRecordEmotionIntensities(editRecord)) {
       map.set(entry.emotionId, entry.intensity);
     }
     return map;
-  }, [editRecord]);
-
-  const [selections, setSelections] = useState<EmotionSelection[]>(initialSelections);
-  const [intensities, setIntensities] = useState<Map<string, number>>(initialIntensities);
-
-  // Reset form state when the modal opens or editRecord changes
-  useEffect(() => {
-    if (opened) {
-      setDateTime(editRecord ? new Date(editRecord.dateTime) : new Date());
-      setDateError(null);
-      setSituation(editRecord?.situation ?? '');
-      setAutomaticThoughts(editRecord?.automaticThoughts ?? '');
-      setSelections(initialSelections);
-      setIntensities(initialIntensities);
-      setSelectMode('multi');
-    }
-  }, [opened, editRecord, initialSelections, initialIntensities]);
+  });
 
   const handleSelectionsChange = useCallback(
     (newSelections: EmotionSelection[]) => {
@@ -188,14 +201,7 @@ export function ThoughtRecordForm({
   }, [editRecord, onClose]);
 
   return (
-    <Modal
-      opened={opened}
-      onClose={handleClose}
-      title={isEditMode ? 'Edit Thought Record' : 'New Thought Record'}
-      fullScreen
-      styles={{ body: { overflowY: 'auto' } }}
-    >
-      <Stack gap="md" maw={700} mx="auto">
+    <Stack gap="md" maw={700} mx="auto">
         <DateTimePicker
           label="When did this happen?"
           value={dateTime}
@@ -313,6 +319,5 @@ export function ThoughtRecordForm({
           </Button>
         </Group>
       </Stack>
-    </Modal>
   );
 }

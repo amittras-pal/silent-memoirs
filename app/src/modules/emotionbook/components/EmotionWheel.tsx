@@ -139,9 +139,9 @@ export function EmotionWheel({ selections, onChange, maxSelections = MAX_EMOTION
   );
 
   const handleClick = useCallback(
-    (event: { data?: any }) => {
-      const level = event.data?.level as ChartLevel | undefined;
-      const emotionId = event.data?.emotionId as string | undefined;
+    (event: { data?: { level?: ChartLevel; emotionId?: string } }) => {
+      const level = event.data?.level;
+      const emotionId = event.data?.emotionId;
       if (!level || !emotionId) return;
 
       const nextSelection = buildSelection(level, emotionId);
