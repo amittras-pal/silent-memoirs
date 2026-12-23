@@ -2,12 +2,8 @@ import { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { notifications } from '@mantine/notifications';
 import { useAppContext } from '../../contexts/AppContext';
 import { EmotionBookSyncAdapter } from './sync';
+import { prepareRecord } from './data/prepareRecord';
 import type { ThoughtRecord } from './types';
-import {
-  normalizeEmotionSelections,
-  normalizeEmotionIntensities,
-  calculateAverageEmotionIntensity,
-} from './types';
 
 interface State {
   records: ThoughtRecord[];
@@ -117,13 +113,7 @@ export function useEmotionBook() {
   const createRecord = useCallback(
     async (data: Omit<ThoughtRecord, 'id'>) => {
       if (!adapter) return;
-      const record: ThoughtRecord = {
-        ...data,
-        id: crypto.randomUUID(),
-        emotionSelections: normalizeEmotionSelections(data.emotionSelections),
-        emotionIntensities: normalizeEmotionIntensities(data.emotionIntensities),
-        emotionIntensity: calculateAverageEmotionIntensity(data.emotionIntensities, data.emotionIntensity),
-      };
+      const record = prepareRecord(data, {});
 
       const year = String(record.dateTime.getFullYear());
       try {
@@ -157,13 +147,7 @@ export function useEmotionBook() {
       if (!adapter) return;
 
       const newYear = String(data.dateTime.getFullYear());
-      const updated: ThoughtRecord = {
-        ...data,
-        id,
-        emotionSelections: normalizeEmotionSelections(data.emotionSelections),
-        emotionIntensities: normalizeEmotionIntensities(data.emotionIntensities),
-        emotionIntensity: calculateAverageEmotionIntensity(data.emotionIntensities, data.emotionIntensity),
-      };
+      const updated = prepareRecord(data, { id });
 
       try {
         // Remove from current year

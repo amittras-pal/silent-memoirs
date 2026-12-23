@@ -730,7 +730,7 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | WP0 | Spike: SQLite3MC on `opfs-sahpool` (go/no-go) | — | 1–2 d | Done (desktop complete; live device & Pages preview deferred) |
 | WP1 | Vendored SQLite3MC files and build pipeline | WP0 | 0.5–1 d | Done (Linux CI pending first push) |
 | WP2 | Shared foundations (Drive storage, `sub`, store ID, lifecycle events) | — | 1–2 d | Done (unit tests deferred to WP10; manual checks pending) |
-| WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Not started |
+| WP3 | EmotionBook data core: codec, record preparation, month key, merge | — | 1.5–2 d | Done (unit tests deferred to WP10) |
 | WP4 | Repository interface, Drive gateway, Drive repository (fallback + bug fixes) | WP2, WP3 | 2 d | Not started |
 | WP5 | Database worker, protocol, client, schema, keys, tab ownership | WP1, WP3 | 3–4 d | Not started |
 | WP6 | Local repository, store provider, hook refactor | WP4, WP5 | 2 d | Not started |
@@ -924,14 +924,23 @@ export function decideTombstone(local: LocalMergeState | null, deletedAt: number
 ```
 **Rules:** see §5.7 and §5.8. `parseRemoteFile` skips invalid records (missing `id`, `situation`, or a valid `dateTime`), as `deserializeRecords` does today, and counts them in `invalid`.  
 **Done when**
-- [ ] Unit tests cover:
+- [ ] Unit tests cover: *(Deferred to WP10 per owner, 2026-12-23.)*
   - v1 and v2 round-trips
   - legacy records parsed as `updatedAt = 0`
   - newer-wins merge with ties
   - deletion markers: apply, keep, and stub
   - month boundaries (Dec→Jan, DST) and a non-Latin text round-trip
   - marker retention cutoff and invalid-record counting
-- [ ] `useEmotionBook` uses `prepareRecord` (no behaviour change).
+- [x] `useEmotionBook` uses `prepareRecord` (no behaviour change).
+
+**Notes (2026-12-23)**
+- `prepareRecord` preserves `useEmotionBook`'s existing normalization behavior (`normalizeEmotionSelections`, `normalizeEmotionIntensities`, `calculateAverageEmotionIntensity`) while cloning `dateTime` and omitting `updatedAt`.
+- `toRecordRow` produces canonical JSON with ISO `dateTime` and no `updatedAt`; it derives `record_emotion` rows from `getRecordEmotionSelections` / `getRecordEmotionIntensities` so legacy v1 records without `emotionSelections` still populate analytics rows.
+- `fromPayload` omits `updatedAt` when `updatedAt <= 0` so legacy records round-trip without a synthetic epoch timestamp.
+- `parseRemoteFile` treats all `legacy-year` records as `updatedAt = 0`, uses the file's month key for v2 `month` files (and `monthKeyOf(dateTime)` for legacy files), falls back to `DEFAULT_EMOTION_INTENSITY` for non-finite `emotionIntensity`, and counts malformed record/tombstone entries in `invalid`.
+- `serializeMonthFile` writes `format: "silent-memoirs/emotionbook-month"`, `version: 2`, deduplicates tombstones by latest `deletedAt` within `TOMBSTONE_RETENTION_DAYS` (365d), and sorts records newest `dateTime` first.
+- `mergeView` processes `month` files before `legacy-year` files using `decideRecord` / `decideTombstone` so v2 month files win exact-timestamp ties (e.g. `updatedAt === 0`).
+- `npm run build` (`tsc -b && vite build`) exited 0; `npx eslint` on all 6 touched WP3 files exited 0 with zero warnings.
 
 #### WP4 — Repository interface, Drive gateway, Drive repository (fallback + bug fixes)
 **Goal:** one repository interface. Drive mode moves to the v2 monthly files and drops the wasted calls and the double write. **This package can ship on its own.**  

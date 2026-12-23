@@ -37,6 +37,7 @@ export interface ThoughtRecord {
   coreEmotion?: string;
   secondaryEmotion?: string;
   tertiaryEmotion?: string;
+  updatedAt?: string;
 }
 
 export interface EmotionBookYearFile {
