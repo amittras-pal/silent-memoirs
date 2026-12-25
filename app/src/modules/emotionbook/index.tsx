@@ -322,6 +322,17 @@ function EmotionBookContent() {
         <Group gap="sm">
           <SegmentedControl
             size="xs"
+            styles={{
+              root: { height: 30, alignItems: 'center' },
+              control: { height: '100%' },
+              label: {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                height: '100%',
+                paddingBlock: 0,
+              },
+            }}
             data={[
               {
                 value: 'summary',

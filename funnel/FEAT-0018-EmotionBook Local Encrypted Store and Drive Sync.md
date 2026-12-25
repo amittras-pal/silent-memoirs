@@ -588,7 +588,7 @@ interface EmotionBookSyncStatus {
 | Level | Condition | Shown as |
 |---|---|---|
 | `none` | `unsyncedSince == null` | Neutral status: "Backed up to Drive · {relative}" |
-| `info` | unsynced, younger than `reminderDays`, fewer than 30 records | "{n} changes not backed up yet" in the status bar; header dot |
+| `info` | unsynced, younger than `reminderDays`, fewer than 30 records | "{n} changes pending sync" in the status bar; header dot |
 | `warning` | oldest unsynced ≥ `reminderDays` days **or** ≥ 30 unsynced records | Dismissible banner in EmotionBook; header warning colour |
 | `critical` | oldest unsynced ≥ max(7, 2 × `reminderDays`) days | Banner that can't be dismissed; header error colour |
 
@@ -679,8 +679,8 @@ Sync errors (Drive or network) are stored in `kv.last_sync_error` and in the sta
 | enroll.done | EmotionBook is now stored on this device. |
 | persist.denied | Your browser may clear stored data without asking (for example in private windows). Sync often, or install the app to your home screen. |
 | status.none | Backed up to Drive · {relative} |
-| status.info | {n} changes not backed up yet |
-| status.syncing | Syncing with Google Drive… |
+| status.info | {n} changes pending sync |
+| status.syncing | Syncing… |
 | status.error | Last sync failed · Retry |
 | banner.warning | {n} thought record changes exist only on this device (since {date}). Sync now to back them up. — Sync now |
 | banner.critical | EmotionBook hasn't been backed up for {days} days. If this device or its browser data is lost, these changes are lost too. — Sync now |

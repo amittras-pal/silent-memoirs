@@ -44,9 +44,9 @@ import { useAppContext } from "../contexts/AppContext";
 import { IDLE_EXPORT_STATE } from "../lib/export/exportTypes";
 import { cancelExport } from "../lib/export/pdfExport";
 import { ROUTES } from "../lib/routes";
+import { ensureFreshGoogleToken } from "../lib/sessionToken";
 import { RemoveLocalStoreModal } from "../modules/emotionbook/components/RemoveLocalStoreModal";
 import { removeLocalStoreNow, syncEmotionBookNow } from "../modules/emotionbook/local/syncEntry";
-import { EmotionBookSyncIndicator } from "../modules/emotionbook/sync/EmotionBookSyncIndicator";
 import {
   formatSinceDate,
   getSafeSyncErrorMessage,
@@ -55,7 +55,6 @@ import {
 import { readPrefs } from "../modules/emotionbook/sync/prefs";
 import { readStatusBeacon } from "../modules/emotionbook/sync/statusBeacon";
 import { useEmotionBookSyncStatus } from "../modules/emotionbook/sync/useEmotionBookSyncStatus";
-import { ensureFreshGoogleToken } from "../lib/sessionToken";
 import { ExportProgressIndicator } from "./ExportProgressIndicator";
 import { useSessionManager } from "./SessionManager";
 import { SessionTimerWidget } from "./SessionTimerWidget";
@@ -202,9 +201,9 @@ export function ProtectedLayout() {
         locked
           ? "EmotionBook is open in another tab or busy. Close other tabs or wait a moment before removing local data."
           : getSafeSyncErrorMessage(
-              err,
-              "Failed to remove local EmotionBook data.",
-            ),
+            err,
+            "Failed to remove local EmotionBook data.",
+          ),
       );
     } finally {
       setRemovingStore(false);
@@ -304,7 +303,6 @@ export function ProtectedLayout() {
           </Group>
           <Group>
             {/* <DebugManifestButton /> */}
-            <EmotionBookSyncIndicator />
             <SessionTimerWidget />
             <Menu shadow="md" width={240} position="bottom-end" withArrow>
               <Menu.Target>
@@ -633,7 +631,7 @@ export function ProtectedLayout() {
                 <Group gap="xs">
                   <Loader size="xs" />
                   <Text size="sm" c="dimmed">
-                    Syncing with Google Drive…
+                    Syncing…
                   </Text>
                 </Group>
               ) : null}
