@@ -6,7 +6,7 @@ export const ROUTES = {
   viewer: '/viewer',
   settings: '/settings',
   emotionbook: '/emotionbook',
-};
+} as const;
 
 function normalizePath(value: string | null | undefined): string {
   if (!value) return '';

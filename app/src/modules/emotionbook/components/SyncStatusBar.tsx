@@ -1,11 +1,10 @@
 import { Button, Group, Text } from '@mantine/core';
 import {
-  IconCloudCheck,
   IconCloudExclamation,
   IconCloudUpload,
   IconRefresh,
 } from '@tabler/icons-react';
-import { formatPendingUnsyncedStatus, formatRelativeTime } from '../sync/format';
+import { formatPendingUnsyncedStatus } from '../sync/format';
 import type { EmotionBookSyncStatus } from '../sync/useEmotionBookSyncStatus';
 
 export interface SyncStatusBarProps {
@@ -14,25 +13,22 @@ export interface SyncStatusBarProps {
 }
 
 export function SyncStatusBar({ status, onSync }: SyncStatusBarProps) {
+  if (!status.syncing && !status.lastError && status.level === 'none') {
+    return null;
+  }
+
   let text: string;
-  let color: string = 'dimmed';
-  let Icon = IconCloudCheck;
+  let color: string;
+  let Icon = IconCloudUpload;
 
   if (status.syncing) {
-    text = 'Syncing with Google Drive…';
+    text = 'Syncing…';
     color = 'blue';
     Icon = IconCloudUpload;
   } else if (status.lastError) {
     text = 'Last sync failed';
     color = 'red';
     Icon = IconCloudExclamation;
-  } else if (status.level === 'none') {
-    text =
-      status.lastSyncAt !== null
-        ? `Backed up to Drive · ${formatRelativeTime(status.lastSyncAt, status.now)}`
-        : 'Backed up to Drive';
-    color = 'teal';
-    Icon = IconCloudCheck;
   } else {
     text = formatPendingUnsyncedStatus(status.unsyncedCount);
     color = status.level === 'critical' ? 'red' : status.level === 'warning' ? 'orange' : 'blue';

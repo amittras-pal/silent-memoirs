@@ -49,8 +49,8 @@ describe('sync format helpers (WP-9)', () => {
   it('avoids displaying "0 changes" when unsyncedCount is 0 or null (M-08)', () => {
     expect(formatPendingUnsyncedStatus(0)).toBe("Pending changes aren't backed up yet");
     expect(formatPendingUnsyncedStatus(null)).toBe("Pending changes aren't backed up yet");
-    expect(formatPendingUnsyncedStatus(1)).toBe('1 change not backed up yet');
-    expect(formatPendingUnsyncedStatus(4)).toBe('4 changes not backed up yet');
+    expect(formatPendingUnsyncedStatus(1)).toBe('1 change pending sync');
+    expect(formatPendingUnsyncedStatus(4)).toBe('4 changes pending sync');
 
     expect(formatPendingUnsyncedBanner(0, ' (since Dec 1, 2026)')).toBe(
       'Pending thought record changes exist only on this device (since Dec 1, 2026). Sync now to back them up.'

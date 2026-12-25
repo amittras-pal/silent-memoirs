@@ -524,8 +524,8 @@ describe('syncEmotionBook (WP-8)', () => {
           },
           { reason: 'manual' }
         )
-      ).rejects.toThrow('Network error while syncing with Google Drive.');
-      expect(readStatusBeacon(pid)?.lastError).toBe('Network error while syncing with Google Drive.');
+      ).rejects.toThrow('Network error while Syncing.');
+      expect(readStatusBeacon(pid)?.lastError).toBe('Network error while Syncing.');
     } finally {
       db.close();
     }

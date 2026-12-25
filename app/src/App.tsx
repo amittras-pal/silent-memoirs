@@ -23,6 +23,7 @@ export default function App() {
     setVaultManager,
     setStorage,
     getResumeRoute,
+    defaultUnlockRoute,
     setSessionAuthContext,
   } = useAppContext();
 
@@ -62,8 +63,8 @@ export default function App() {
         <Route path={ROUTES.settings} element={<SettingsModule />} />
         <Route path={ROUTES.emotionbook} element={<EmotionBookModule />} />
       </Route>
-      <Route path="/" element={<Navigate to={ROUTES.editor} replace />} />
-      <Route path="*" element={<Navigate to={ROUTES.editor} replace />} />
+      <Route path="/" element={<Navigate to={defaultUnlockRoute} replace />} />
+      <Route path="*" element={<Navigate to={defaultUnlockRoute} replace />} />
     </Routes>
   );
 }

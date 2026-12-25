@@ -1,5 +1,5 @@
 import { Button, Center, Group, Loader, Modal, Text } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
+import { useDisclosure, useLocalStorage } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -8,6 +8,11 @@ import { IDLE_EXPORT_STATE, type ExportJobState } from '../lib/export/exportType
 import { clearCachedGoogleToken } from '../components/AuthWall';
 import { useSessionManager } from '../components/SessionManager';
 import { APP_LOGOUT_EVENT, emitAppEvent, VAULT_LOCKED_EVENT } from '../lib/appEvents';
+import {
+  DEFAULT_UNLOCK_ROUTE_STORAGE_KEY,
+  resolveDefaultUnlockRoute,
+  type DefaultUnlockRoute,
+} from '../lib/defaultUnlockRoute';
 import { computePartitionId } from '../lib/devicePartition';
 import {
   cacheGoogleUserProfile,
@@ -77,6 +82,8 @@ interface AppContextType {
   handleLogout: () => void;
   performVaultLock: () => void;
   getResumeRoute: () => string;
+  defaultUnlockRoute: DefaultUnlockRoute;
+  setDefaultUnlockRoute: (route: DefaultUnlockRoute) => void;
   triggerManifestRepair: () => Promise<void>;
 
   exportJobState: ExportJobState;
@@ -134,6 +141,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [repairStatus, setRepairStatus] = useState<string | null>(null);
   const [exportJobState, setExportJobState] = useState<ExportJobState>(IDLE_EXPORT_STATE);
   const isExportRunning = exportJobState.status === 'running';
+
+  const [defaultUnlockRoute, _setDefaultUnlockRoute] = useLocalStorage<DefaultUnlockRoute>({
+    key: DEFAULT_UNLOCK_ROUTE_STORAGE_KEY,
+    defaultValue: ROUTES.editor,
+    getInitialValueInEffect: false,
+    serialize: (value) => value,
+    deserialize: (value) => resolveDefaultUnlockRoute(value),
+  });
+
+  const setDefaultUnlockRoute = useCallback((route: DefaultUnlockRoute) => {
+    _setDefaultUnlockRoute(resolveDefaultUnlockRoute(route));
+  }, [_setDefaultUnlockRoute]);
 
   const setSessionAuthContext = useCallback((method: SessionAuthMethod | null) => {
     setCurrentSessionAuthMethod(method);
@@ -409,8 +428,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (activeEntryPath && !isDraftMode) {
       return buildViewerRoute(activeEntryPath);
     }
-    return ROUTES.editor;
-  }, [activeEntryPath, isDraftMode]);
+    if (isDirty) {
+      return ROUTES.editor;
+    }
+    return resolveDefaultUnlockRoute(defaultUnlockRoute);
+  }, [activeEntryPath, isDraftMode, isDirty, defaultUnlockRoute]);
 
   const isRepairingRef = useRef(false);
 
@@ -455,6 +477,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     handleLogout,
     performVaultLock,
     getResumeRoute,
+    defaultUnlockRoute,
+    setDefaultUnlockRoute,
     triggerManifestRepair,
     exportJobState,
     setExportJobState,

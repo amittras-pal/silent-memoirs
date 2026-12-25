@@ -49,8 +49,8 @@ export function getSafeSyncErrorMessage(err: unknown, fallback: string): string 
 export function formatPendingUnsyncedStatus(unsyncedCount: number | null): string {
   if (unsyncedCount !== null && unsyncedCount > 0) {
     return unsyncedCount === 1
-      ? '1 change not backed up yet'
-      : `${unsyncedCount} changes not backed up yet`;
+      ? '1 change pending sync'
+      : `${unsyncedCount} changes pending sync`;
   }
   return "Pending changes aren't backed up yet";
 }

@@ -2,6 +2,7 @@ import {
   Button,
   Card,
   Group,
+  Select,
   Stack,
   Text,
   Title,
@@ -9,10 +10,19 @@ import {
 import { useState } from 'react';
 
 import { useAppContext } from '../../contexts/AppContext';
+import {
+  DEFAULT_UNLOCK_ROUTE_OPTIONS,
+  resolveDefaultUnlockRoute,
+} from '../../lib/defaultUnlockRoute';
 import { EmotionBookDeviceCard } from '../emotionbook/settings/EmotionBookDeviceCard';
 
 export default function SettingsModule() {
-  const { syncEngine, triggerManifestRepair } = useAppContext();
+  const {
+    syncEngine,
+    triggerManifestRepair,
+    defaultUnlockRoute,
+    setDefaultUnlockRoute,
+  } = useAppContext();
 
   const [rebuilding, setRebuilding] = useState(false);
 
@@ -29,6 +39,29 @@ export default function SettingsModule() {
   return (
     <Stack p="lg" gap="md">
       <Title order={2}>Vault Settings</Title>
+
+      <Card withBorder>
+        <Stack gap="xs">
+          <Title order={4}>Default View on Unlock</Title>
+          <Text size="sm" c="dimmed">
+            Choose which view opens automatically when you unlock your vault on this device. This setting is stored per device and does not sync to your account.
+          </Text>
+          <Group>
+            <Select
+              aria-label="Default view on unlock"
+              data={DEFAULT_UNLOCK_ROUTE_OPTIONS}
+              value={defaultUnlockRoute}
+              onChange={(value) => {
+                if (value) {
+                  setDefaultUnlockRoute(resolveDefaultUnlockRoute(value));
+                }
+              }}
+              allowDeselect={false}
+              w={{ base: '100%', xs: 240 }}
+            />
+          </Group>
+        </Stack>
+      </Card>
 
       <Card withBorder>
         <Stack gap="xs">

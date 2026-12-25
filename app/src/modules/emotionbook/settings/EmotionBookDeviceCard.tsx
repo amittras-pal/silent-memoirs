@@ -3,7 +3,6 @@ import {
   Badge,
   Button,
   Card,
-  Collapse,
   Group,
   Modal,
   Progress,
@@ -16,8 +15,6 @@ import {
 import { notifications } from '@mantine/notifications';
 import {
   IconAlertTriangle,
-  IconChevronDown,
-  IconChevronUp,
   IconRefresh,
   IconTrash,
 } from '@tabler/icons-react';
@@ -29,7 +26,7 @@ import { computeAccountHash } from '../../../lib/devicePartition';
 import { UnauthorizedError } from '../../../lib/storage';
 import { RemoveLocalStoreModal } from '../components/RemoveLocalStoreModal';
 import { DbClientError } from '../local/dbClient';
-import { EB_LOCAL_STORE_ENABLED, SQLITE3MC_VERSION } from '../local/engine-pin';
+import { EB_LOCAL_STORE_ENABLED } from '../local/engine-pin';
 import {
   inspectLocalStore,
   isLocalStoreSupported,
@@ -82,7 +79,6 @@ export function EmotionBookDeviceCard() {
   const [removeErrorColor, setRemoveErrorColor] = useState<'yellow' | 'red'>('red');
   const [oldStoresModalOpen, setOldStoresModalOpen] = useState(false);
   const [removingOldStores, setRemovingOldStores] = useState(false);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -597,33 +593,6 @@ export function EmotionBookDeviceCard() {
             </Button>
           ) : null}
         </Group>
-
-        <Stack gap={4}>
-          <Button
-            variant="subtle"
-            size="compact-xs"
-            color="gray"
-            w="fit-content"
-            rightSection={diagnosticsOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
-            onClick={() => setDiagnosticsOpen((open) => !open)}
-          >
-            Diagnostics
-          </Button>
-          <Collapse expanded={diagnosticsOpen}>
-            <Stack gap={2} pl="xs">
-              <Text size="xs" c="dimmed">SQLite3MC version: {SQLITE3MC_VERSION}</Text>
-              <Text size="xs" c="dimmed">
-                Pool name: {devicePartitionId ? `sm-eb-${devicePartitionId.slice(0, 8)}…` : 'Unavailable'}
-              </Text>
-              <Text size="xs" c="dimmed">
-                Schema version: {status.schemaVersion !== null ? status.schemaVersion : 'Not open yet'}
-              </Text>
-              <Text size="xs" c="dimmed">
-                Store ID prefix: {devicePartitionId ? devicePartitionId.slice(0, 8) : 'Unavailable'}
-              </Text>
-            </Stack>
-          </Collapse>
-        </Stack>
       </Stack>
 
       <RemoveLocalStoreModal

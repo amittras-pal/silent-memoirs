@@ -1,10 +1,10 @@
 import { decryptData, encryptData, type AgeIdentity } from '../../../lib/crypto';
 import { UnauthorizedError } from '../../../lib/storage';
 import {
-  classifyFileName,
-  parseRemoteFile,
-  serializeMonthFile,
-  TOMBSTONE_RETENTION_DAYS,
+    classifyFileName,
+    parseRemoteFile,
+    serializeMonthFile,
+    TOMBSTONE_RETENTION_DAYS,
 } from '../data/codec';
 import type { EmotionBookDriveGateway, RemoteFileMeta } from '../data/driveGateway';
 import { setLiveSyncState } from '../sync/liveState';
@@ -48,7 +48,7 @@ function sanitizeSyncError(err: unknown, fallback: string): string {
       return `${fallback} (HTTP ${statusMatch[1]})`;
     }
     if (/network|fetch|failed to fetch/i.test(msg)) {
-      return 'Network error while syncing with Google Drive.';
+      return 'Network error while Syncing.';
     }
   }
   return fallback;
